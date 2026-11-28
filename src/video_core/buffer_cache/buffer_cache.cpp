@@ -520,7 +520,12 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
         .allocationSize = resident_blocks << block_shift,
         .memoryTypeIndex = arena_memory_type_index,
     };
-    const auto device_memory = Vulkan::Check(instance.GetDevice().allocateMemory(alloc_info));
+    auto memory_result = instance.GetDevice().allocateMemory(alloc_info);
+    ASSERT_MSG(memory_result.result == vk::Result::eSuccess,
+               "Failed to allocate {:#x} bytes of buffer arena memory: {}",
+               static_cast<u64>(alloc_info.allocationSize),
+               vk::to_string(memory_result.result));
+    const auto device_memory = std::move(memory_result.value);
 
     boost::container::small_vector<vk::BufferCopy, 8> copies;
     const auto staging =

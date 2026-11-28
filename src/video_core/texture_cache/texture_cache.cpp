@@ -62,8 +62,8 @@ TextureCache::TextureCache(const Vulkan::Instance& instance_, Vulkan::Scheduler&
     }
 
     const s64 device_local_memory = static_cast<s64>(instance.GetTotalMemoryBudget());
-    const s64 min_spacing_expected = device_local_memory - 1_GB;
-    const s64 min_spacing_critical = device_local_memory - 512_MB;
+    const s64 min_spacing_expected = device_local_memory - (1_GB + 512_MB);
+    const s64 min_spacing_critical = device_local_memory - 2_GB;
     const s64 mem_threshold = std::min<s64>(device_local_memory, TARGET_GC_THRESHOLD);
     const s64 min_vacancy_expected = (6 * mem_threshold) / 10;
     const s64 min_vacancy_critical = (2 * mem_threshold) / 10;
@@ -1150,7 +1150,9 @@ void TextureCache::RegisterImage(ImageId image_id) {
                  i.resources.levels, i.resources.layers, u32(i.props.is_depth), i.guest_address,
                  i.guest_size, static_cast<u32>(i.tile_mode)));
     }
-    total_used_memory += Common::AlignUp(image.info.guest_size, 1024);
+    if (!instance.CanReportMemoryUsage()) {
+        total_used_memory += Common::AlignUp(image.info.guest_size, 1024);
+    }
     image_lru_cache.Insert(image, gc_tick);
     const auto& info = image.info;
     ASSERT_MSG((info.guest_address & 0xff) == 0, "Trying to register an unaligned image");
@@ -1192,7 +1194,9 @@ void TextureCache::UnregisterImage(ImageId image_id) {
         stale_aliases.erase(image_id);
     }
     image_lru_cache.Free(image);
-    total_used_memory -= Common::AlignUp(image.info.guest_size, 1024);
+    if (!instance.CanReportMemoryUsage()) {
+        total_used_memory -= Common::AlignUp(image.info.guest_size, 1024);
+    }
     ForEachPage(image.info.guest_address, image.info.guest_size, [this, image_id](u64 page) {
         const auto page_it = page_table.find(page);
         ASSERT_MSG(page_it, "Unregistering unregistered page={:#x}", page << Traits::PAGE_BITS);
@@ -1298,9 +1302,9 @@ void TextureCache::GarbageCollectImages() {
     const auto configure = [&](bool allow_aggressive) {
         pressured = total_used_memory >= pressure_gc_memory;
         aggresive = allow_aggressive && total_used_memory >= critical_gc_memory;
-        ticks_to_destroy = aggresive ? 160 : pressured ? 80 : 16;
+        ticks_to_destroy = aggresive ? 80 : pressured ? 48 : 16;
         ticks_to_destroy = std::min(ticks_to_destroy, gc_tick);
-        num_deletions = aggresive ? 40 : pressured ? 20 : 10;
+        num_deletions = aggresive ? 64 : pressured ? 24 : 10;
     };
     const auto clean_up = [&](Image& image) {
         if (num_deletions == 0) {
