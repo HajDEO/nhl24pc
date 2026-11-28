@@ -17,7 +17,8 @@
   -->
   <Metadata Name="Synchronous replay compression (fixes black ice / frozen gameplay)" isEnabled="true" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport">
     <PatchList>
-      <Line Type="mask" Address="48 83 7F 08 00 74 48" Offset="6" Value="EB"/>
+      <Line Type="mask" Address="48 83 7F 08 00 74 48" Offset="5" Value="EB"/>
     </PatchList>
   </Metadata>
 </Patch>
+
