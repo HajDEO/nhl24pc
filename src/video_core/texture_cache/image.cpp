@@ -153,16 +153,31 @@ Image::Image(const Vulkan::Instance& instance, Vulkan::Runtime& runtime_,
     }
 
     constexpr auto tiling = vk::ImageTiling::eOptimal;
-    const auto supported_format = instance.GetSupportedFormat(info.pixel_format, format_features);
-    const vk::PhysicalDeviceImageFormatInfo2 format_info{
+    auto supported_format = instance.GetSupportedFormat(info.pixel_format, format_features);
+    vk::PhysicalDeviceImageFormatInfo2 format_info{
         .format = supported_format,
         .type = ConvertImageType(info.type),
         .tiling = tiling,
         .usage = usage_flags,
         .flags = flags,
     };
-    const auto image_format_properties =
+    auto image_format_properties =
         instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
+    if (image_format_properties.result == vk::Result::eErrorFormatNotSupported &&
+        info.props.is_block && (usage_flags & vk::ImageUsageFlagBits::eStorage)) {
+        usage_flags &= ~vk::ImageUsageFlagBits::eStorage;
+        format_features = FormatFeatureFlags(usage_flags);
+        supported_format = instance.GetSupportedFormat(info.pixel_format, format_features);
+        format_info.format = supported_format;
+        format_info.usage = usage_flags;
+        image_format_properties =
+            instance.GetPhysicalDevice().getImageFormatProperties2(format_info);
+        if (image_format_properties.result == vk::Result::eSuccess) {
+            LOG_WARNING(Render_Vulkan,
+                        "image format {} type {} does not support storage; created without it",
+                        vk::to_string(supported_format), vk::to_string(format_info.type));
+        }
+    }
     if (image_format_properties.result == vk::Result::eErrorFormatNotSupported) {
         LOG_ERROR(Render_Vulkan, "image format {} type {} is not supported (flags {}, usage {})",
                   vk::to_string(supported_format), vk::to_string(format_info.type),
