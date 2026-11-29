@@ -51,6 +51,30 @@ std::optional<u32> FindMemoryType(const vk::PhysicalDeviceMemoryProperties& prop
     return std::nullopt;
 }
 
+std::optional<u32> FindHostMemoryType(const vk::PhysicalDeviceMemoryProperties& properties,
+                                      u32 memory_type_bits) {
+    std::optional<u32> fallback;
+    constexpr auto wanted = vk::MemoryPropertyFlagBits::eHostVisible |
+                            vk::MemoryPropertyFlagBits::eHostCoherent;
+    for (u32 i = 0; i < properties.memoryTypeCount; ++i) {
+        if (((memory_type_bits >> i) & 1) == 0) {
+            continue;
+        }
+        const auto flags = properties.memoryTypes[i].propertyFlags;
+        if ((flags & wanted) != wanted) {
+            continue;
+        }
+        if ((flags & vk::MemoryPropertyFlagBits::eDeviceLocal) ==
+            vk::MemoryPropertyFlags{}) {
+            return i;
+        }
+        if (!fallback) {
+            fallback = i;
+        }
+    }
+    return fallback;
+}
+
 BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& scheduler_,
                          Vulkan::Runtime& runtime_, AmdGpu::Liverpool* liverpool_,
                          TextureCache& texture_cache_, PageManager& tracker)
@@ -116,12 +140,6 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
         FindMemoryType(instance.GetMemoryProperties(), vk::MemoryPropertyFlagBits::eDeviceLocal,
                        reqs.memoryTypeBits)
             .value();
-    host_memory_type_index =
-        FindMemoryType(instance.GetMemoryProperties(),
-                       vk::MemoryPropertyFlagBits::eHostVisible |
-                           vk::MemoryPropertyFlagBits::eHostCoherent,
-                       reqs.memoryTypeBits)
-            .value_or(arena_memory_type_index);
 
     const u64 bda_pagetable_size =
         (blocks_per_arena_page * NUM_ARENA_PAGES) * sizeof(vk::DeviceAddress);
@@ -528,17 +546,23 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
         .memoryTypeIndex = arena_memory_type_index,
     };
     auto memory_result = instance.GetDevice().allocateMemory(alloc_info);
-    if (memory_result.result == vk::Result::eErrorOutOfDeviceMemory &&
-        host_memory_type_index != arena_memory_type_index) {
-        static bool warned = false;
-        if (!warned) {
-            LOG_WARNING(Render,
-                        "Buffer arena: device-local memory exhausted, falling back to host-visible "
-                        "memory");
-            warned = true;
+    if (memory_result.result == vk::Result::eErrorOutOfDeviceMemory) {
+        const auto buffer_reqs =
+            instance.GetDevice().getBufferMemoryRequirements(arena->Handle());
+        const auto host_type =
+            FindHostMemoryType(instance.GetMemoryProperties(), buffer_reqs.memoryTypeBits);
+        if (host_type && *host_type != arena_memory_type_index) {
+            static bool warned = false;
+            if (!warned) {
+                LOG_WARNING(Render,
+                            "Buffer arena: device-local memory exhausted, falling back to "
+                            "host-visible memory type {}",
+                            *host_type);
+                warned = true;
+            }
+            alloc_info.memoryTypeIndex = *host_type;
+            memory_result = instance.GetDevice().allocateMemory(alloc_info);
         }
-        alloc_info.memoryTypeIndex = host_memory_type_index;
-        memory_result = instance.GetDevice().allocateMemory(alloc_info);
     }
     ASSERT_MSG(memory_result.result == vk::Result::eSuccess,
                "Failed to allocate {:#x} bytes of buffer arena memory: {}",
