@@ -107,7 +107,11 @@ void UniqueBuffer::Create(vk::BufferCreateInfo& buffer_ci, MemoryType mem_type,
     } else {
         buffer_ci.flags |=
             vk::BufferCreateFlagBits::eSparseBinding | vk::BufferCreateFlagBits::eSparseResidency;
-        buffer = Vulkan::Check(device.createBuffer(buffer_ci));
+        auto sparse_result = device.createBuffer(buffer_ci);
+        ASSERT_MSG(sparse_result.result == vk::Result::eSuccess,
+                   "Failed to create sparse buffer of {:#x} bytes: {}",
+                   static_cast<u64>(buffer_ci.size), vk::to_string(sparse_result.result));
+        buffer = std::move(sparse_result.value);
     }
 
     if (with_bda) {
