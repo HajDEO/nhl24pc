@@ -7,6 +7,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include "common/diag_log.h"
+#include "common/logging/log.h"
 #include "common/alignment.h"
 #include "common/thread.h"
 #include "core/debug_state.h"
@@ -115,6 +116,12 @@ BufferCache::BufferCache(const Vulkan::Instance& instance_, Vulkan::Scheduler& s
         FindMemoryType(instance.GetMemoryProperties(), vk::MemoryPropertyFlagBits::eDeviceLocal,
                        reqs.memoryTypeBits)
             .value();
+    host_memory_type_index =
+        FindMemoryType(instance.GetMemoryProperties(),
+                       vk::MemoryPropertyFlagBits::eHostVisible |
+                           vk::MemoryPropertyFlagBits::eHostCoherent,
+                       reqs.memoryTypeBits)
+            .value_or(arena_memory_type_index);
 
     const u64 bda_pagetable_size =
         (blocks_per_arena_page * NUM_ARENA_PAGES) * sizeof(vk::DeviceAddress);
@@ -515,12 +522,24 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
     const vk::MemoryAllocateFlagsInfo alloc_flags = {
         .flags = vk::MemoryAllocateFlagBits::eDeviceAddress,
     };
-    const vk::MemoryAllocateInfo alloc_info = {
+    vk::MemoryAllocateInfo alloc_info = {
         .pNext = &alloc_flags,
         .allocationSize = resident_blocks << block_shift,
         .memoryTypeIndex = arena_memory_type_index,
     };
     auto memory_result = instance.GetDevice().allocateMemory(alloc_info);
+    if (memory_result.result == vk::Result::eErrorOutOfDeviceMemory &&
+        host_memory_type_index != arena_memory_type_index) {
+        static bool warned = false;
+        if (!warned) {
+            LOG_WARNING(Render,
+                        "Buffer arena: device-local memory exhausted, falling back to host-visible "
+                        "memory");
+            warned = true;
+        }
+        alloc_info.memoryTypeIndex = host_memory_type_index;
+        memory_result = instance.GetDevice().allocateMemory(alloc_info);
+    }
     ASSERT_MSG(memory_result.result == vk::Result::eSuccess,
                "Failed to allocate {:#x} bytes of buffer arena memory: {}",
                static_cast<u64>(alloc_info.allocationSize),
