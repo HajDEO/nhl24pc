@@ -7,27 +7,18 @@
   i.e. Address = 0x400000 + file/image offset.
 -->
 <Patch>
-  <Metadata Name="Synchronous replay compression (fixes black ice / frozen gameplay)" isEnabled="true" AppVer="01.00" AppElf="eboot.bin" Author="nhlport">
-    <PatchList>
-      <!--
-        eboot+0x64acb6b: cmp qword ptr [rdi+8], 0 ; je +0x48      (ring->jobSystem == nullptr ?)
-        The "rplyCompress" ring enqueue function schedules one compression job per 128 KB block
-        through a job queue that the emulated job workers never drain; after 64 blocks the ring
-        wraps, waits for the first job forever, the game thread Job3 spins, GameSimulationLoop
-        stalls and only the HUD keeps rendering. Turning the conditional jump into an unconditional
-        one makes the game take its own synchronous path (compress inline, no job, no wait).
-      -->
-      <Line Type="byte" Address="0x068ACB70" Value="0xEB"/>
-    </PatchList>
-  </Metadata>
   <!--
-    Same patch for the 1.60 update (APP_VER 01.60). The instruction moved: in the 1.60 eboot.bin the
-    "cmp qword ptr [rdi+8], 0 ; je +0x48" is at eboot+0x64e076b, so the je opcode byte is at
-    0x68E0770 (checked against the installed 1.60 eboot.bin; the 1.00 entry above is unchanged).
+    The replay-compression enqueue function starts with
+        cmp qword ptr [rdi+8], 0 ; je +0x48
+    i.e. 48 83 7F 08 00 74 48. The absolute address of this sequence moved between the 01.00
+    and 01.60 eboots (and between dumps of the same version), so locate it by signature instead
+    of patching a fixed address. Offset 6 is the "je" opcode, which becomes an unconditional
+    "jmp" so the game uses its synchronous compression path.
   -->
-  <Metadata Name="Synchronous replay compression (fixes black ice / frozen gameplay)" isEnabled="true" AppVer="01.60" AppElf="eboot.bin" Author="nhlport">
+  <Metadata Name="Synchronous replay compression (fixes black ice / frozen gameplay)" isEnabled="true" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport">
     <PatchList>
-      <Line Type="byte" Address="0x068E0770" Value="0xEB"/>
+      <Line Type="mask" Address="48 83 7F 08 00 74 48" Offset="5" Value="EB"/>
     </PatchList>
   </Metadata>
 </Patch>
+
