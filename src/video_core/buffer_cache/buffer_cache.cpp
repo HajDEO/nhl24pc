@@ -537,9 +537,15 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
         return;
     }
 
-    const vk::MemoryAllocateFlagsInfo alloc_flags = {
+    vk::MemoryAllocateFlagsInfo alloc_flags = {
         .flags = vk::MemoryAllocateFlagBits::eDeviceAddress,
     };
+    vk::DeviceMemoryOverallocationCreateInfoAMD overallocation{
+        .overallocationBehavior = vk::MemoryOverallocationBehaviorAMD::eAllowed,
+    };
+    if (instance.IsMemoryOverallocationSupported()) {
+        alloc_flags.pNext = &overallocation;
+    }
     vk::MemoryAllocateInfo alloc_info = {
         .pNext = &alloc_flags,
         .allocationSize = resident_blocks << block_shift,
