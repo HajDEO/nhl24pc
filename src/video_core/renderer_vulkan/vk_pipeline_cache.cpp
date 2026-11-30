@@ -347,21 +347,22 @@ PipelineCache::PipelineCache(const Instance& instance_, Scheduler& scheduler_,
         .needs_clip_distance_emulation = instance.GetDriverID() == vk::DriverId::eNvidiaProprietary,
         .supports_shader_stencil_export = instance_.IsShaderStencilExportSupported(),
     };
-    const std::vector<u8> driver_cache = LoadDriverCacheFile();
+    driver_cache_initial_data = LoadDriverCacheFile();
     vk::PipelineCacheCreateInfo cache_info{};
-    if (!driver_cache.empty()) {
-        cache_info.initialDataSize = driver_cache.size();
-        cache_info.pInitialData = driver_cache.data();
+    if (!driver_cache_initial_data.empty()) {
+        cache_info.initialDataSize = driver_cache_initial_data.size();
+        cache_info.pInitialData = driver_cache_initial_data.data();
     }
     auto [cache_result, cache] = instance.GetDevice().createPipelineCacheUnique(cache_info);
-    if (cache_result != vk::Result::eSuccess && !driver_cache.empty()) {
+    if (cache_result != vk::Result::eSuccess && !driver_cache_initial_data.empty()) {
         LOG_WARNING(Render_Vulkan, "The saved driver pipeline cache was rejected ({}), starting empty",
                     vk::to_string(cache_result));
         auto retry = instance.GetDevice().createPipelineCacheUnique({});
         cache_result = retry.result;
         cache = std::move(retry.value);
+        driver_cache_initial_data.clear();
     } else {
-        driver_cache_loaded_size = driver_cache.size();
+        driver_cache_loaded_size = driver_cache_initial_data.size();
     }
     ASSERT_MSG(cache_result == vk::Result::eSuccess, "Failed to create pipeline cache: {}",
                vk::to_string(cache_result));

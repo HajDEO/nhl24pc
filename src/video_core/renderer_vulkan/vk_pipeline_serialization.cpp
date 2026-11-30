@@ -1,6 +1,12 @@
 // SPDX-FileCopyrightText: Copyright 2025-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <thread>
+
 #include "common/serdes.h"
 #include "core/emulator_settings.h"
 #include "shader_recompiler/frontend/fetch_shader.h"
@@ -137,7 +143,12 @@ bool ComputePipeline::SerializationSupport::Deserialize(Serialization::Archive& 
     return true;
 }
 
-bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
+bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar,
+                                        std::vector<ComputePipelineLoad>& loads) {
+    infos.fill(nullptr);
+    modules.fill(nullptr);
+    fetch_shader = nullptr;
+
     compute_key.Deserialize(ar);
 
     ComputePipeline::SerializationSupport sdata{};
@@ -156,12 +167,17 @@ bool PipelineCache::LoadComputePipeline(Serialization::Archive& ar) {
         return false;
     }
 
-    const auto [it, is_new] = compute_pipelines.try_emplace(compute_key);
-    ASSERT(is_new);
+    if (!compute_pipelines.try_emplace(compute_key).second) {
+        LOG_WARNING(Render_Vulkan, "Duplicate compute pipeline in the cache, skipping");
+        return false;
+    }
 
-    it.value() =
-        std::make_unique<ComputePipeline>(instance, scheduler, desc_heap, profile, *pipeline_cache,
-                                          compute_key, *infos[0], modules[0], sdata, true);
+    ComputePipelineLoad load{};
+    load.key = compute_key;
+    load.info = infos[0];
+    load.module = modules[0];
+    load.sdata = std::move(sdata);
+    loads.push_back(std::move(load));
 
     infos.fill(nullptr);
     modules.fill(nullptr);
@@ -205,7 +221,12 @@ bool GraphicsPipeline::SerializationSupport::Deserialize(Serialization::Archive&
     return true;
 }
 
-bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
+bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar,
+                                         std::vector<GraphicsPipelineLoad>& loads) {
+    infos.fill(nullptr);
+    modules.fill(nullptr);
+    fetch_shader = nullptr;
+
     graphics_key.Deserialize(ar);
 
     GraphicsPipeline::SerializationSupport sdata{};
@@ -231,12 +252,21 @@ bool PipelineCache::LoadGraphicsPipeline(Serialization::Archive& ar) {
         }
     }
 
-    const auto [it, is_new] = graphics_pipelines.try_emplace(graphics_key);
-    ASSERT(is_new);
+    if (!graphics_pipelines.try_emplace(graphics_key).second) {
+        LOG_WARNING(Render_Vulkan, "Duplicate graphics pipeline in the cache, skipping");
+        return false;
+    }
 
-    it.value() = std::make_unique<GraphicsPipeline>(
-        instance, scheduler, desc_heap, profile, graphics_key, *pipeline_cache, infos,
-        runtime_infos, fetch_shader, modules, sdata, true);
+    GraphicsPipelineLoad load{};
+    load.key = graphics_key;
+    std::ranges::copy(infos, load.infos.begin());
+    std::ranges::copy(modules, load.modules.begin());
+    if (fetch_shader) {
+        load.fetch_shader = *fetch_shader;
+        load.has_fetch_shader = true;
+    }
+    load.sdata = std::move(sdata);
+    loads.push_back(std::move(load));
 
     infos.fill(nullptr);
     modules.fill(nullptr);
@@ -336,6 +366,11 @@ void PipelineCache::WarmUp() {
     u32 num_pipelines{};
     u32 num_total_pipelines{};
 
+    std::vector<GraphicsPipelineLoad> graphics_loads;
+    std::vector<ComputePipelineLoad> compute_loads;
+
+    const auto parse_start = std::chrono::steady_clock::now();
+
     Storage::DataBase::Instance().ForEachBlob(
         Storage::BlobType::PipelineKey, [&](std::vector<u8>&& data) {
             ++num_total_pipelines;
@@ -354,9 +389,9 @@ void PipelineCache::WarmUp() {
 
             bool result{};
             if (is_compute) {
-                result = LoadComputePipeline(ar);
+                result = LoadComputePipeline(ar, compute_loads);
             } else {
-                result = LoadGraphicsPipeline(ar);
+                result = LoadGraphicsPipeline(ar, graphics_loads);
             }
 
             if (result) {
@@ -364,13 +399,128 @@ void PipelineCache::WarmUp() {
             }
         });
 
-    LOG_INFO(Render, "Preloaded {} pipelines", num_pipelines);
+    const auto parse_end = std::chrono::steady_clock::now();
+    LOG_INFO(Render, "Preloaded {} pipelines in {} ms", num_pipelines,
+             std::chrono::duration_cast<std::chrono::milliseconds>(parse_end - parse_start)
+                 .count());
     if (num_total_pipelines > num_pipelines) {
         LOG_WARNING(Render, "{} stale pipelines were found. Consider re-generating the cache",
                     num_total_pipelines - num_pipelines);
     }
 
     Storage::DataBase::Instance().FinishPreload();
+
+    const auto create_start = std::chrono::steady_clock::now();
+    CreatePipelines(graphics_loads, compute_loads);
+    const auto create_end = std::chrono::steady_clock::now();
+    LOG_INFO(Render, "Created {} pipelines in {} ms",
+             graphics_loads.size() + compute_loads.size(),
+             std::chrono::duration_cast<std::chrono::milliseconds>(create_end - create_start)
+                 .count());
+}
+
+void PipelineCache::CreatePipelines(std::vector<GraphicsPipelineLoad>& graphics_loads,
+                                    std::vector<ComputePipelineLoad>& compute_loads) {
+    const size_t total = graphics_loads.size() + compute_loads.size();
+    if (total == 0) {
+        return;
+    }
+
+    const vk::Device device = instance.GetDevice();
+
+    // A pipeline cache must not be used by more than one thread at a time, so every worker gets
+    // its own cache seeded with the same initial data. They are merged back after the workers
+    // finish so the saved cache still contains everything.
+    const u32 max_workers = std::max(1u, std::thread::hardware_concurrency());
+    const u32 worker_count =
+        static_cast<u32>(std::min<size_t>({max_workers, total, size_t{16}}));
+
+    std::vector<vk::UniquePipelineCache> extra_caches;
+    extra_caches.reserve(worker_count - 1);
+    for (u32 i = 1; i < worker_count; ++i) {
+        vk::PipelineCacheCreateInfo cache_info{};
+        if (!driver_cache_initial_data.empty()) {
+            cache_info.initialDataSize = driver_cache_initial_data.size();
+            cache_info.pInitialData = driver_cache_initial_data.data();
+        }
+        auto [result, cache] = device.createPipelineCacheUnique(cache_info);
+        if (result != vk::Result::eSuccess) {
+            LOG_WARNING(Render_Vulkan, "Failed to create a worker pipeline cache: {}",
+                        vk::to_string(result));
+            break;
+        }
+        extra_caches.push_back(std::move(cache));
+    }
+
+    std::vector<vk::PipelineCache> caches;
+    caches.reserve(1 + extra_caches.size());
+    caches.push_back(*pipeline_cache);
+    for (const auto& cache : extra_caches) {
+        caches.push_back(*cache);
+    }
+
+    std::vector<std::unique_ptr<GraphicsPipeline>> graphics_results(graphics_loads.size());
+    std::vector<std::unique_ptr<ComputePipeline>> compute_results(compute_loads.size());
+    std::atomic<size_t> next{0};
+
+    const auto worker = [&](vk::PipelineCache cache) {
+        for (;;) {
+            const size_t index = next.fetch_add(1, std::memory_order_relaxed);
+            if (index >= total) {
+                break;
+            }
+            if (index < graphics_loads.size()) {
+                auto& load = graphics_loads[index];
+                graphics_results[index] = std::make_unique<GraphicsPipeline>(
+                    instance, scheduler, desc_heap, profile, load.key, cache, load.infos,
+                    runtime_infos, load.has_fetch_shader ? &load.fetch_shader : nullptr,
+                    load.modules, load.sdata, true);
+            } else {
+                const size_t compute_index = index - graphics_loads.size();
+                auto& load = compute_loads[compute_index];
+                compute_results[compute_index] = std::make_unique<ComputePipeline>(
+                    instance, scheduler, desc_heap, profile, cache, load.key, *load.info,
+                    load.module, load.sdata, true);
+            }
+        }
+    };
+
+    if (caches.size() == 1) {
+        worker(caches[0]);
+    } else {
+        std::vector<std::thread> threads;
+        threads.reserve(caches.size());
+        for (const auto cache : caches) {
+            threads.emplace_back(worker, cache);
+        }
+        for (auto& thread : threads) {
+            thread.join();
+        }
+    }
+
+    if (!extra_caches.empty()) {
+        std::vector<vk::PipelineCache> sources;
+        sources.reserve(extra_caches.size());
+        for (const auto& cache : extra_caches) {
+            sources.push_back(*cache);
+        }
+        const vk::Result merge_result = device.mergePipelineCaches(*pipeline_cache, sources);
+        if (merge_result != vk::Result::eSuccess) {
+            LOG_WARNING(Render_Vulkan, "Failed to merge the worker pipeline caches: {}",
+                        vk::to_string(merge_result));
+        }
+    }
+
+    for (size_t i = 0; i < graphics_loads.size(); ++i) {
+        const auto it = graphics_pipelines.find(graphics_loads[i].key);
+        ASSERT(it != graphics_pipelines.end());
+        it.value() = std::move(graphics_results[i]);
+    }
+    for (size_t i = 0; i < compute_loads.size(); ++i) {
+        const auto it = compute_pipelines.find(compute_loads[i].key);
+        ASSERT(it != compute_pipelines.end());
+        it.value() = std::move(compute_results[i]);
+    }
 }
 
 void PipelineCache::Sync() {
