@@ -23,6 +23,7 @@ using System.IO;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
@@ -102,8 +103,29 @@ namespace NhlPort
             { "fsr_group", new[] { "AMD FidelityFX Super Resolution (FSR)", "AMD FidelityFX Super Resolution (FSR)" } },
             { "fsr_box", new[] { "FSR upscaling na rozlíšenie okna", "FSR upscaling to the window resolution" } },
             { "rcas_box", new[] { "RCAS zaostrenie", "RCAS sharpening" } },
-            { "display_note", new[] { "Hra vykresľuje natívne 1920x1080 (ako na PS4) a výstup sa škáluje na zvolené okno alebo obrazovku. FSR zlepší ostrosť pri väčších rozlíšeniach (1440p, 4K). Interné rozlíšenie hry sa nemení, aby sa nerozbilo rozloženie obrazu a menu.",
-                                       "The game renders at its native 1920x1080 (as on the PS4) and the output is scaled to the chosen window or screen. FSR improves sharpness at larger resolutions (1440p, 4K). The internal resolution stays fixed so the picture and menu layout stay intact." } },
+            { "display_note", new[] { "Rozlíšenie hry mení celý obraz (UI, video aj 3D); zníženie 3D scény mení len 3D. Vypnutie DRS odstráni čierne pruhy v prestrihoch a trhanie. Menu a texty zostávajú v rozlíšení hry.",
+                                       "The game resolution changes the whole frame (UI, video and 3D); the 3D scene scale lowers only the 3D. DRS off removes cutscene black columns and stutter. Menus and text stay at the game resolution." } },
+            { "render_res", new[] { "3D scéna (extra zníženie)", "3D scene (extra reduction)" } },
+            { "render_native", new[] { "Natívne (bez extra zníženia)", "Native (no extra scale)" } },
+            { "render_720p", new[] { "720p (1280×720)", "720p (1280×720)" } },
+            { "render_540p", new[] { "540p (960×540)", "540p (960×540)" } },
+            { "render_480p", new[] { "480p (854×480)", "480p (854×480)" } },
+            { "render_320p", new[] { "320p (568×320)", "320p (568×320)" } },
+            { "render_note", new[] { "Zníži len 3D scénu; UI a video zostávajú v rozlíšení hry. Použi po výbere 720p/1080p vyššie, ak treba ešte menej VRAM.",
+                                     "Lowers only the 3D scene; UI and video stay at the game resolution. Use after choosing 720p/1080p above if you need even less VRAM." } },
+            { "game_res", new[] { "Rozlíšenie hry (UI + 3D)", "Game resolution (UI + 3D)" } },
+            { "game_res_native", new[] { "Natívne (1920×1080)", "Native (1920×1080)" } },
+            { "game_res_720p", new[] { "720p (1280×720)", "720p (1280×720)" } },
+            { "game_res_1200p", new[] { "1200p (1920×1200)", "1200p (1920×1200)" } },
+            { "game_res_1440p", new[] { "1440p (2560×1440)", "1440p (2560×1440)" } },
+            { "game_res_1600p", new[] { "1600p (2560×1600)", "1600p (2560×1600)" } },
+            { "game_res_2160p", new[] { "2160p (3840×2160)", "2160p (3840×2160)" } },
+            { "game_res_note", new[] { "Mení celý obraz hry (UI, video aj 3D). 720p je voľba pri málo VRAM, 1080p je natívne; 1440p/2160p potrebujú viac VRAM. Pri 16:10 (1200p/1600p) budú na 16:9 obrazovke čierne pruhy po stranách.",
+                                       "Changes the whole game frame (UI, video and 3D). 720p is the low-VRAM choice, 1080p is native; 1440p/2160p need more VRAM. On a 16:9 screen 1200p/1600p leave black bars at the sides." } },
+            { "drs_force", new[] { "Vynútiť DRS vypnuté (odporúčané)", "Force DRS off (recommended)" } },
+            { "drs_force_short", new[] { "Vypnúť DRS", "Force DRS off" } },
+            { "drs_force_note", new[] { "DRS (dynamické rozlíšenie) spôsobuje čierne pruhy v prestrihoch a trhanie. Nechajte túto možnosť zaškrtnutú (odporúčané); dynamické rozlíšenie hry zostane vypnuté. Odškrtnite ju len ak chcete dynamické rozlíšenie hry.",
+                                       "DRS (dynamic resolution) causes black bars in cutscenes and stutter. Leave this option selected (recommended); the game's dynamic resolution stays off. Clear it only if you want the game's dynamic resolution." } },
             { "version_line", new[] { "Windows  •  v{0}", "Windows  •  v{0}" } },
             { "game_line", new[] { "{0}  •  verzia hry {1}", "{0}  •  game version {1}" } },
             { "game_line_none", new[] { "CUSA37933 (US) / CUSA37934 (EU)  •  hra nie je nainštalovaná", "CUSA37933 (US) / CUSA37934 (EU)  •  game not installed" } },
@@ -564,6 +586,12 @@ namespace NhlPort
         Label captureLabel;
         PadAction capturing;
         ComboBox resolutionBox;
+        ComboBox renderResBox, renderResBoxAdv;
+        ComboBox gameResBoxAdv;
+        CheckBox drsQuick, drsBoxAdv;
+        bool applyingRender;
+        bool applyingGameRes;
+        bool applyingDrs;
         CheckBox fullscreenBox;
         ComboBox fullscreenModeBox;
         CheckBox vsyncBox;
@@ -954,6 +982,179 @@ namespace NhlPort
             return Launcher.TryGetValue(key, out v) ? v : fallback;
         }
 
+        // The scene render scale is an opt-in game patch (user\patches\nhl24.xml). The launcher only
+        // flips the metadata entries; Native disables all of them so the game renders at 1920x1080.
+        string PatchesPath { get { return Path.Combine(baseDir, "user", "patches", "nhl24.xml"); } }
+
+        static int RenderIndex(string mode)
+        {
+            if (mode == "720p") return 1;
+            if (mode == "540p") return 2;
+            if (mode == "480p") return 3;
+            if (mode == "320p") return 4;
+            return 0;
+        }
+
+        static string RenderMode(int index)
+        {
+            switch (index)
+            {
+                case 1: return "720p";
+                case 2: return "540p";
+                case 3: return "480p";
+                case 4: return "320p";
+                default: return "native";
+            }
+        }
+
+        string DetectRenderMode()
+        {
+            try
+            {
+                if (!File.Exists(PatchesPath)) return "native";
+                var xml = File.ReadAllText(PatchesPath);
+                if (Regex.IsMatch(xml, "Name=\"Scene render 1280x720 \\(720p\\)\" isEnabled=\"true\"")) return "720p";
+                if (Regex.IsMatch(xml, "Name=\"Scene render 960x540 \\(540p\\)\" isEnabled=\"true\"")) return "540p";
+                if (Regex.IsMatch(xml, "Name=\"Scene render 854x480 \\(480p\\)\" isEnabled=\"true\"")) return "480p";
+                if (Regex.IsMatch(xml, "Name=\"Scene render 568x320 \\(320p\\)\" isEnabled=\"true\"")) return "320p";
+            }
+            catch (Exception) { }
+            return "native";
+        }
+
+        void ApplyRenderResolution(string mode)
+        {
+            try
+            {
+                if (!File.Exists(PatchesPath)) return;
+                var xml = File.ReadAllText(PatchesPath);
+                xml = SetPatchEnabled(xml, "Scene render 1280x720 (720p)", mode == "720p");
+                xml = SetPatchEnabled(xml, "Scene render 960x540 (540p)", mode == "540p");
+                xml = SetPatchEnabled(xml, "Scene render 854x480 (480p)", mode == "480p");
+                xml = SetPatchEnabled(xml, "Scene render 568x320 (320p)", mode == "320p");
+                File.WriteAllText(PatchesPath, xml, new UTF8Encoding(false));
+            }
+            catch (Exception) { }
+        }
+
+        static string SetPatchEnabled(string xml, string name, bool enabled)
+        {
+            var pattern = "(<Metadata Name=\"" + Regex.Escape(name) + "\" isEnabled=\")(?:true|false)(\")";
+            return Regex.Replace(xml, pattern, m => m.Groups[1].Value + (enabled ? "true" : "false") + m.Groups[2].Value);
+        }
+
+        void OnRenderChanged(ComboBox source)
+        {
+            if (applyingRender) return;
+            int index = Math.Max(0, source.SelectedIndex);
+            applyingRender = true;
+            if (renderResBox != null && renderResBox.SelectedIndex != index) renderResBox.SelectedIndex = index;
+            if (renderResBoxAdv != null && renderResBoxAdv.SelectedIndex != index) renderResBoxAdv.SelectedIndex = index;
+            applyingRender = false;
+            ApplyRenderResolution(RenderMode(index));
+        }
+
+        static int GameResIndex(string mode)
+        {
+            if (mode == "720") return 1;
+            if (mode == "1200") return 2;
+            if (mode == "1440") return 3;
+            if (mode == "1600") return 4;
+            if (mode == "2160") return 5;
+            return 0;
+        }
+
+        static string GameResMode(int index)
+        {
+            switch (index)
+            {
+                case 1: return "720";
+                case 2: return "1200";
+                case 3: return "1440";
+                case 4: return "1600";
+                case 5: return "2160";
+                default: return "1080";
+            }
+        }
+
+        string DetectGameRes()
+        {
+            try
+            {
+                if (!File.Exists(PatchesPath)) return "1080";
+                var xml = File.ReadAllText(PatchesPath);
+                if (Regex.IsMatch(xml, "Name=\"Render resolution 1280x720 \\(720p\\)\" isEnabled=\"true\"")) return "720";
+                if (Regex.IsMatch(xml, "Name=\"Render resolution 1920x1200 \\(1200p\\)\" isEnabled=\"true\"")) return "1200";
+                if (Regex.IsMatch(xml, "Name=\"Render resolution 2560x1440 \\(1440p\\)\" isEnabled=\"true\"")) return "1440";
+                if (Regex.IsMatch(xml, "Name=\"Render resolution 2560x1600 \\(1600p\\)\" isEnabled=\"true\"")) return "1600";
+                if (Regex.IsMatch(xml, "Name=\"Render resolution 3840x2160 \\(2160p\\)\" isEnabled=\"true\"")) return "2160";
+            }
+            catch (Exception) { }
+            return "1080";
+        }
+
+        void ApplyGameRes(string mode)
+        {
+            try
+            {
+                if (!File.Exists(PatchesPath)) return;
+                var xml = File.ReadAllText(PatchesPath);
+                xml = SetPatchEnabled(xml, "Render resolution 1280x720 (720p)", mode == "720");
+                xml = SetPatchEnabled(xml, "Render resolution 1920x1200 (1200p)", mode == "1200");
+                xml = SetPatchEnabled(xml, "Render resolution 2560x1440 (1440p)", mode == "1440");
+                xml = SetPatchEnabled(xml, "Render resolution 2560x1600 (1600p)", mode == "1600");
+                xml = SetPatchEnabled(xml, "Render resolution 3840x2160 (2160p)", mode == "2160");
+                File.WriteAllText(PatchesPath, xml, new UTF8Encoding(false));
+            }
+            catch (Exception) { }
+        }
+
+        bool DetectDrs()
+        {
+            try
+            {
+                if (!File.Exists(PatchesPath)) return true;
+                var xml = File.ReadAllText(PatchesPath);
+                return Regex.IsMatch(xml, "Name=\"Dynamic resolution off \\(fixes black columns in cutscenes\\)\" isEnabled=\"true\"");
+            }
+            catch (Exception) { return true; }
+        }
+
+        void ApplyDrs(bool off)
+        {
+            try
+            {
+                if (!File.Exists(PatchesPath)) return;
+                var xml = File.ReadAllText(PatchesPath);
+                xml = SetPatchEnabled(xml, "Dynamic resolution off (fixes black columns in cutscenes)", off);
+                File.WriteAllText(PatchesPath, xml, new UTF8Encoding(false));
+            }
+            catch (Exception) { }
+        }
+
+        void OnGameResChanged(ComboBox source)
+        {
+            if (applyingGameRes) return;
+            int index = Math.Max(0, source.SelectedIndex);
+            applyingGameRes = true;
+            if (gameResBoxAdv != null && gameResBoxAdv.SelectedIndex != index) gameResBoxAdv.SelectedIndex = index;
+            applyingGameRes = false;
+            ApplyGameRes(GameResMode(index));
+            RefreshSummary();
+        }
+
+        void OnDrsChanged(CheckBox source)
+        {
+            if (applyingDrs) return;
+            bool off = source.Checked;
+            applyingDrs = true;
+            if (drsQuick != null && drsQuick.Checked != off) drsQuick.Checked = off;
+            if (drsBoxAdv != null && drsBoxAdv.Checked != off) drsBoxAdv.Checked = off;
+            applyingDrs = false;
+            ApplyDrs(off);
+            RefreshSummary();
+        }
+
         void SaveConfig()
         {
             // the simple view and the advanced tab edit the same values; the one shown last wins
@@ -976,6 +1177,19 @@ namespace NhlPort
             Gpu["rcas_attenuation"] = sharpnessBar.Value;
             Gpu["vblank_frequency"] = 60;
             Launcher["language"] = Loc.Lang;
+            int renderIndex = renderResBox != null ? Math.Max(0, renderResBox.SelectedIndex) : 0;
+            Launcher["render_resolution"] = RenderMode(renderIndex);
+            ApplyRenderResolution(RenderMode(renderIndex));
+            string gameRes = gameResBoxAdv != null
+                ? GameResMode(Math.Max(0, gameResBoxAdv.SelectedIndex))
+                : Convert.ToString(LauncherValue("game_resolution", DetectGameRes()));
+            Launcher["game_resolution"] = gameRes;
+            ApplyGameRes(gameRes);
+            bool drsOff = drsQuick != null
+                ? drsQuick.Checked
+                : Convert.ToBoolean(LauncherValue("force_drs_off", true));
+            Launcher["force_drs_off"] = drsOff;
+            ApplyDrs(drsOff);
             // The Windows red-zone protection (src/core/cpu_patches.cpp) is on by default and no longer a launcher
             // setting, so a value saved by an older launcher is dropped and the emulator default applies.
             General.Remove("redzone_patches");
@@ -1151,16 +1365,28 @@ namespace NhlPort
             langBox.SelectedIndex = Loc.Lang;
             langBox.SelectedIndexChanged += delegate { if (langBox.SelectedIndex != Loc.Lang) { Loc.Lang = langBox.SelectedIndex; Relayout(); } };
             quickPanel.Controls.Add(langBox);
+            quickPanel.Controls.Add(new TransparentLabel { Left = c1, Top = y + 40, Width = cw, Height = 20, Font = Theme.Label, Text = Loc.T("render_res") });
+            renderResBox = new ComboBox { Left = c1, Top = y + 62, Width = cw, DropDownStyle = ComboBoxStyle.DropDownList };
+            Theme.Style(renderResBox);
+            renderResBox.Items.AddRange(new object[] { Loc.T("render_native"), Loc.T("render_720p"), Loc.T("render_540p"), Loc.T("render_480p"), Loc.T("render_320p") });
+            renderResBox.SelectedIndex = RenderIndex(Convert.ToString(LauncherValue("render_resolution", DetectRenderMode())));
+            renderResBox.SelectedIndexChanged += delegate { OnRenderChanged(renderResBox); RefreshSummary(); };
+            quickPanel.Controls.Add(renderResBox);
+            drsQuick = new CheckBox { Left = c2, Top = y + 70, Width = cw, Height = 22, Font = Theme.Body, ForeColor = Color.White, BackColor = Color.Transparent, Text = Loc.T("drs_force_short"),
+                Checked = Convert.ToBoolean(LauncherValue("force_drs_off", true)) };
+            var drsTip = new ToolTip();
+            drsTip.SetToolTip(drsQuick, Loc.T("drs_force_note"));
+            drsQuick.CheckedChanged += delegate { OnDrsChanged(drsQuick); };
+            quickPanel.Controls.Add(drsQuick);
             vsyncQuick = new CheckBox { Left = c2, Top = y + 2, Width = cw, Height = 24, Font = Theme.Body, ForeColor = Color.White, BackColor = Color.Transparent, Text = Loc.T("vsync"),
                 Checked = Convert.ToString(GpuValue("present_mode", "Mailbox")) == "Fifo" };
             quickPanel.Controls.Add(vsyncQuick);
             quickPanel.Controls.Add(new TransparentLabel { Left = c2, Top = y + 28, Width = cw, Height = 40, Font = Theme.Small, ForeColor = Color.FromArgb(200, 210, 225), Text = Loc.T("vsync_desc") });
-            y += 70;
             object merge;
-            mergeQuick = new CheckBox { Left = c1, Top = y, Width = 600, Height = 24, Font = Theme.Body, ForeColor = Color.White, BackColor = Color.Transparent, Text = Loc.T("merge"),
+            mergeQuick = new CheckBox { Left = c1, Top = y + 92, Width = 600, Height = 24, Font = Theme.Body, ForeColor = Color.White, BackColor = Color.Transparent, Text = Loc.T("merge"),
                 Checked = Input.TryGetValue("merge_controllers", out merge) && merge is bool && (bool)merge };
             quickPanel.Controls.Add(mergeQuick);
-            quickPanel.Controls.Add(new TransparentLabel { Left = c1, Top = y + 26, Width = 600, Height = 44, Font = Theme.Small, ForeColor = Color.FromArgb(200, 210, 225), Text = Loc.T("merge_desc") });
+            quickPanel.Controls.Add(new TransparentLabel { Left = c1, Top = y + 118, Width = 600, Height = 38, Font = Theme.Small, ForeColor = Color.FromArgb(200, 210, 225), Text = Loc.T("merge_desc") });
 
             // the quick controls mirror the advanced ones
             outputBox.TextChanged += delegate { resolutionBox.Text = outputBox.Text; RefreshSummary(); };
@@ -1245,8 +1471,38 @@ namespace NhlPort
             sharpnessLabel.Text = Loc.T("sharpness") + ": " + sharpnessBar.Value;
             fsrGroup.Controls.Add(fsrBox); fsrGroup.Controls.Add(rcasBox); fsrGroup.Controls.Add(sharpnessBar); fsrGroup.Controls.Add(sharpnessLabel);
             displayTab.Controls.Add(fsrGroup);
+            displayTab.AutoScroll = true;
             y += 170;
-            displayTab.Controls.Add(new Label { Left = 20, Top = y, Width = 1000, Height = 80, ForeColor = Color.FromArgb(200, 210, 225), BackColor = Color.Transparent, Font = Theme.Small, Text = Loc.T("display_note") });
+            displayTab.Controls.Add(new Label { Left = 20, Top = y, Width = 300, ForeColor = Color.White, BackColor = Color.Transparent, Font = Theme.Body, Text = Loc.T("game_res") });
+            gameResBoxAdv = new ComboBox { Left = 330, Top = y - 3, Width = 300, DropDownStyle = ComboBoxStyle.DropDownList };
+            Theme.Style(gameResBoxAdv);
+            gameResBoxAdv.Items.AddRange(new object[] { Loc.T("game_res_native"), Loc.T("game_res_720p"), Loc.T("game_res_1200p"), Loc.T("game_res_1440p"), Loc.T("game_res_1600p"), Loc.T("game_res_2160p") });
+            gameResBoxAdv.SelectedIndex = GameResIndex(Convert.ToString(LauncherValue("game_resolution", DetectGameRes())));
+            gameResBoxAdv.SelectedIndexChanged += delegate { OnGameResChanged(gameResBoxAdv); };
+            displayTab.Controls.Add(gameResBoxAdv);
+            y += 40;
+            displayTab.Controls.Add(new Label { Left = 20, Top = y, Width = 300, ForeColor = Color.White, BackColor = Color.Transparent, Font = Theme.Body, Text = Loc.T("render_res") });
+            renderResBoxAdv = new ComboBox { Left = 330, Top = y - 3, Width = 300, DropDownStyle = ComboBoxStyle.DropDownList };
+            Theme.Style(renderResBoxAdv);
+            renderResBoxAdv.Items.AddRange(new object[] { Loc.T("render_native"), Loc.T("render_720p"), Loc.T("render_540p"), Loc.T("render_480p"), Loc.T("render_320p") });
+            renderResBoxAdv.SelectedIndex = renderResBox.SelectedIndex;
+            renderResBoxAdv.SelectedIndexChanged += delegate { OnRenderChanged(renderResBoxAdv); };
+            displayTab.Controls.Add(renderResBoxAdv);
+            y += 40;
+            drsBoxAdv = new CheckBox { Left = 20, Top = y, Width = 700, ForeColor = Color.White, BackColor = Color.Transparent, Font = Theme.Body, Text = Loc.T("drs_force"),
+                Checked = drsQuick != null && drsQuick.Checked };
+            var drsTip2 = new ToolTip();
+            drsTip2.SetToolTip(drsBoxAdv, Loc.T("drs_force_note"));
+            drsBoxAdv.CheckedChanged += delegate { OnDrsChanged(drsBoxAdv); };
+            displayTab.Controls.Add(drsBoxAdv);
+            y += 32;
+            displayTab.Controls.Add(new Label { Left = 20, Top = y, Width = 1000, Height = 30, ForeColor = Color.FromArgb(200, 210, 225), BackColor = Color.Transparent, Font = Theme.Small, Text = Loc.T("game_res_note") });
+            y += 32;
+            displayTab.Controls.Add(new Label { Left = 20, Top = y, Width = 1000, Height = 30, ForeColor = Color.FromArgb(200, 210, 225), BackColor = Color.Transparent, Font = Theme.Small, Text = Loc.T("render_note") });
+            y += 32;
+            displayTab.Controls.Add(new Label { Left = 20, Top = y, Width = 1000, Height = 30, ForeColor = Color.FromArgb(200, 210, 225), BackColor = Color.Transparent, Font = Theme.Small, Text = Loc.T("drs_force_note") });
+            y += 32;
+            displayTab.Controls.Add(new Label { Left = 20, Top = y, Width = 1000, Height = 50, ForeColor = Color.FromArgb(200, 210, 225), BackColor = Color.Transparent, Font = Theme.Small, Text = Loc.T("display_note") });
 
             // advanced -> quick mirroring
             resolutionBox.TextChanged += delegate { if (outputBox.Text != resolutionBox.Text) outputBox.Text = resolutionBox.Text; };
@@ -1339,6 +1595,9 @@ namespace NhlPort
             parts.Add(outputBox.Text.ToUpperInvariant());
             parts.Add(displayModeBox.SelectedIndex >= 0 ? (string)displayModeBox.Items[displayModeBox.SelectedIndex] : "");
             parts.Add(upscalerBox.SelectedIndex >= 0 ? (string)upscalerBox.Items[upscalerBox.SelectedIndex] : "");
+            if (gameResBoxAdv != null && gameResBoxAdv.SelectedIndex > 0) parts.Add(gameResBoxAdv.Text);
+            if (renderResBox != null && renderResBox.SelectedIndex > 0) parts.Add(renderResBox.Text);
+            if (drsQuick != null && drsQuick.Checked) parts.Add(Loc.T("drs_force_short"));
             parts.Add(Loc.T("vsync") + (vsyncQuick.Checked ? " ✓" : " ✗"));
             summaryLabel.Text = string.Join("   •   ", parts.ToArray()).ToUpperInvariant();
         }
