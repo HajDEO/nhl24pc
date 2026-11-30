@@ -73,6 +73,22 @@ struct DrawIndirectParams {
     u32 instance_sgpr_offset;
 };
 
+struct GraphicsPipelineLoad {
+    GraphicsPipelineKey key;
+    std::array<const Shader::Info*, MaxShaderStages> infos{};
+    std::array<vk::ShaderModule, MaxShaderStages> modules{};
+    Shader::Gcn::FetchShaderData fetch_shader{};
+    bool has_fetch_shader{};
+    GraphicsPipeline::SerializationSupport sdata{};
+};
+
+struct ComputePipelineLoad {
+    ComputePipelineKey key;
+    const Shader::Info* info{};
+    vk::ShaderModule module{};
+    ComputePipeline::SerializationSupport sdata{};
+};
+
 class PipelineCache {
 public:
     explicit PipelineCache(const Instance& instance, Scheduler& scheduler,
@@ -82,8 +98,9 @@ public:
     void WarmUp();
     void Sync();
 
-    bool LoadComputePipeline(Serialization::Archive& ar);
-    bool LoadGraphicsPipeline(Serialization::Archive& ar);
+    bool LoadComputePipeline(Serialization::Archive& ar, std::vector<ComputePipelineLoad>& loads);
+    bool LoadGraphicsPipeline(Serialization::Archive& ar,
+                              std::vector<GraphicsPipelineLoad>& loads);
     bool LoadPipelineStage(Serialization::Archive& ar, size_t stage);
 
     const GraphicsPipeline* GetGraphicsPipeline(const DrawIndirectParams params = {});
@@ -109,6 +126,9 @@ private:
     bool RefreshGraphicsStages();
     bool RefreshComputeKey();
 
+    void CreatePipelines(std::vector<GraphicsPipelineLoad>& graphics_loads,
+                         std::vector<ComputePipelineLoad>& compute_loads);
+
     void DumpShader(std::span<const u32> code, u64 hash, Shader::HwStage stage, size_t perm_idx,
                     std::string_view ext);
     std::optional<std::vector<u32>> GetShaderPatch(u64 hash, Shader::HwStage stage, size_t perm_idx,
@@ -122,7 +142,14 @@ private:
         return num_new_pipelines > 0;
     }
 
+    // The driver's own compiled-pipeline cache, kept in <cache dir>/<serial>.vkcache between runs so
+    // the start-up warm-up does not have to recompile every saved pipeline in the driver.
+    std::vector<u8> LoadDriverCacheFile() const;
+    void SaveDriverCacheFile();
+
 private:
+    size_t driver_cache_loaded_size{};
+    std::vector<u8> driver_cache_initial_data;
     const Instance& instance;
     Scheduler& scheduler;
     AmdGpu::Liverpool* liverpool;
