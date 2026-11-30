@@ -311,9 +311,15 @@ void PatchMemory(const patchInfo& patch) {
         }
     }
 
-    if (patch.patchMask == PatchMask::Mask) {
-        cheatAddress = reinterpret_cast<void*>(PatternScan(patch.offsetStr) + patch.maskOffset);
-    }
+        if (patch.patchMask == PatchMask::Mask) {
+            const uintptr_t pattern_address = PatternScan(patch.offsetStr);
+            if (pattern_address == 0) {
+                LOG_ERROR(Loader, "PatternScan failed for mask patch \"{}\": {}",
+                          patch.modNameStr, patch.offsetStr);
+                return;
+            }
+            cheatAddress = reinterpret_cast<void*>(pattern_address + patch.maskOffset);
+        }
 
     if (patch.patchMask == PatchMask::Mask_Jump32) {
         int jumpSize = std::stoi(patch.sizeStr);

@@ -30,4 +30,73 @@
       <Line Type="byte" Address="0x068E0770" Value="0xEB"/>
     </PatchList>
   </Metadata>
+  <!--
+    Dynamic resolution off (GameRenderSettings.DynamicResolutionScaleEnable, field 0x16E).
+    The constructor writes 1, two copies read it, and the render-loop regulator branches on it.
+    With it on the game uses the changing 1600x904..1920x1080 cutscene sizes and black 64-pixel
+    columns; it also causes stutter. The flag, both copies and the regulator branch are matched by
+    code signatures; the 1.60 jne displacement is wildcarded, so one patch covers 01.00 and 01.60.
+    Recommended: on (force DRS off). It can be turned off in the launcher.
+    Patch idea/signatures: hilals/nhl24pc, LEVASTAK (GPL-2.0).
+  -->
+  <Metadata Name="Dynamic resolution off (fixes black columns in cutscenes)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport (hilals/LEVASTAK)">
+    <PatchList>
+      <Line Type="mask" Address="C6 83 6E 01 00 00 01" Offset="6" Value="00"/>
+      <Line Type="mask" Address="8A 86 6E 01 00 00 88 87 6E 01 00 00" Value="31C090909090"/>
+      <Line Type="mask" Address="0F B6 8B 6E 01 00 00" Value="31C90F1F44"/>
+      <Line Type="mask" Address="80 B8 6E 01 00 00 00 0F 85 ?? ?? ?? ??" Offset="7" Value="660F1F44"/>
+    </PatchList>
+  </Metadata>
+    <!--
+    Extra 3D scene scale (GameSettings+0x68), separate from the game render resolution and DRS.
+    The 11-byte vmovss load/store at 0x066A6C3F is replaced with a constant scale: 2/3 (720p),
+    1/2 (540p), 4/9 (480p), 8/27 (320p). GameSettings+0xD4 (height/aspect) stays 1.0. The same
+    code signature matches 01.00 and 01.60. Enable one entry or none (Native).
+  -->
+  <Metadata Name="Scene render 1280x720 (720p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport">
+    <PatchList>
+      <Line Type="mask" Address="C4 C1 7A 10 55 08 C5 FA 11 53 68" Value="C74368ABAA2A3F90909090"/>
+    </PatchList>
+  </Metadata>
+  <Metadata Name="Scene render 960x540 (540p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport">
+    <PatchList>
+      <Line Type="mask" Address="C4 C1 7A 10 55 08 C5 FA 11 53 68" Value="C743680000003F90909090"/>
+    </PatchList>
+  </Metadata>
+  <Metadata Name="Scene render 854x480 (480p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport">
+    <PatchList>
+      <Line Type="mask" Address="C4 C1 7A 10 55 08 C5 FA 11 53 68" Value="C74368398EE33E90909090"/>
+    </PatchList>
+  </Metadata>
+  <Metadata Name="Scene render 568x320 (320p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport">
+    <PatchList>
+      <Line Type="mask" Address="C4 C1 7A 10 55 08 C5 FA 11 53 68" Value="C7436826B4973E90909090"/>
+    </PatchList>
+  </Metadata>  <!--
+    Game render resolution: the Frostbite settings block
+    "1.0f 1.0f 0 0 | W H | 0 0 | 3840 2160". W/H is written at +16. This changes the whole game
+    frame (UI, video and 3D), so 720p on a 4-6 GB card also reduces the UI and memory below the
+    3D scene-scale patch. Native (1920x1080) is the game default and leaves the block alone.
+    Signature from LEVASTAK/GMT (GPL-2.0); the W/H pair is wildcarded. Enable one entry or none.
+  -->  <Metadata Name="Render resolution 1280x720 (720p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport (LEVASTAK/GMT)">
+    <PatchList>
+      <Line Type="mask" Address="00 00 80 3F 00 00 80 3F 00 00 00 00 00 00 00 00 ?? ?? ?? ?? ?? ?? ?? ?? 00 00 00 00 00 00 00 00 00 0F 00 00 70 08 00 00" Offset="16" Value="00050000D0020000"/>
+    </PatchList>
+  </Metadata>  <Metadata Name="Render resolution 1920x1200 (1200p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport (LEVASTAK/GMT)">
+    <PatchList>
+      <Line Type="mask" Address="00 00 80 3F 00 00 80 3F 00 00 00 00 00 00 00 00 ?? ?? ?? ?? ?? ?? ?? ?? 00 00 00 00 00 00 00 00 00 0F 00 00 70 08 00 00" Offset="16" Value="80070000B0040000"/>
+    </PatchList>
+  </Metadata>  <Metadata Name="Render resolution 2560x1440 (1440p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport (LEVASTAK/GMT)">
+    <PatchList>
+      <Line Type="mask" Address="00 00 80 3F 00 00 80 3F 00 00 00 00 00 00 00 00 ?? ?? ?? ?? ?? ?? ?? ?? 00 00 00 00 00 00 00 00 00 0F 00 00 70 08 00 00" Offset="16" Value="000A0000A0050000"/>
+    </PatchList>
+  </Metadata>  <Metadata Name="Render resolution 2560x1600 (1600p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport (LEVASTAK/GMT)">
+    <PatchList>
+      <Line Type="mask" Address="00 00 80 3F 00 00 80 3F 00 00 00 00 00 00 00 00 ?? ?? ?? ?? ?? ?? ?? ?? 00 00 00 00 00 00 00 00 00 0F 00 00 70 08 00 00" Offset="16" Value="000A000040060000"/>
+    </PatchList>
+  </Metadata>  <Metadata Name="Render resolution 3840x2160 (2160p)" isEnabled="false" AppVer="01.00 / 01.60" AppElf="eboot.bin" Author="nhlport (LEVASTAK/GMT)">
+    <PatchList>
+      <Line Type="mask" Address="00 00 80 3F 00 00 80 3F 00 00 00 00 00 00 00 00 ?? ?? ?? ?? ?? ?? ?? ?? 00 00 00 00 00 00 00 00 00 0F 00 00 70 08 00 00" Offset="16" Value="000F000070080000"/>
+    </PatchList>
+  </Metadata>
 </Patch>
