@@ -54,6 +54,7 @@ ImageInfo::ImageInfo(const Libraries::VideoOut::BufferAttributeGroup& group,
     num_bits = attrib.pixel_format != VideoOutFormat::A16R16G16B16Float ? 32 : 64;
     ASSERT(num_bits == 32);
 
+    alt_tile = props.is_tiled && Libraries::Kernel::sceKernelIsNeoMode();
     guest_address = cpu_address;
     UpdateSize();
 }
@@ -86,7 +87,10 @@ ImageInfo::ImageInfo(const AmdGpu::ColorBuffer& buffer, AmdGpu::CbDbExtent hint)
         guest_size *= resources.layers;
         mips_layout[0] = MipInfo(guest_size, pitch, size.height, 0);
     }
-    alt_tile = Libraries::Kernel::sceKernelIsNeoMode() && buffer.info.alt_tile_mode;
+    if (buffer.info.alt_tile_mode && Libraries::Kernel::sceKernelIsNeoMode()) {
+        bank_swizzle = buffer.GetBankSwizzle();
+        alt_tile = true;
+    }
 }
 
 ImageInfo::ImageInfo(const AmdGpu::DepthBuffer& buffer, u32 num_slices, VAddr htile_address,
@@ -151,9 +155,9 @@ ImageInfo::ImageInfo(const AmdGpu::Image& sharp, const Shader::ImageResource& de
     num_samples = image.NumSamples();
     num_bits = NumBitsPerBlock(data_fmt);
     guest_address = image.Address();
-    if (image.alt_tile_mode) {
+    if (image.alt_tile_mode && Libraries::Kernel::sceKernelIsNeoMode()) {
         bank_swizzle = sharp.GetBankSwizzle();
-        alt_tile = Libraries::Kernel::sceKernelIsNeoMode();
+        alt_tile = true;
     }
     UpdateSize();
 }
