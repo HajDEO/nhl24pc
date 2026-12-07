@@ -104,8 +104,9 @@ bool IsVop3BEncoding(Opcode opcode) {
     return opcode == Opcode::V_ADD_I32 || opcode == Opcode::V_ADDC_U32 ||
            opcode == Opcode::V_SUB_I32 || opcode == Opcode::V_SUBB_U32 ||
            opcode == Opcode::V_SUBREV_I32 || opcode == Opcode::V_SUBBREV_U32 ||
-           opcode == Opcode::V_DIV_SCALE_F32 || opcode == Opcode::V_DIV_SCALE_F64 ||
-           opcode == Opcode::V_MAD_U64_U32 || opcode == Opcode::V_MAD_I64_I32;
+           opcode == Opcode::V_SUB_CO_U32 || opcode == Opcode::V_DIV_SCALE_F32 ||
+           opcode == Opcode::V_DIV_SCALE_F64 || opcode == Opcode::V_MAD_U64_U32 ||
+           opcode == Opcode::V_MAD_I64_I32;
 }
 
 GcnInst GcnDecodeContext::decodeInstruction(GcnCodeSlice& code) {
@@ -244,7 +245,7 @@ uint32_t GcnDecodeContext::mapEncodingOp(InstEncoding encoding, Opcode opcode) {
             uint32_t op =
                 static_cast<uint32_t>(opcode) - static_cast<uint32_t>(OpcodeMap::OP_MAP_VOP2);
             encodingOp = op + static_cast<uint32_t>(OpMapVOP3VOPX::VOP3_TO_VOP2);
-        } else if (opcode >= Opcode::V_NOP && opcode <= Opcode::V_SQRT_F16) {
+        } else if (opcode >= Opcode::V_NOP && opcode <= Opcode::V_COS_F16) {
             uint32_t op =
                 static_cast<uint32_t>(opcode) - static_cast<uint32_t>(OpcodeMap::OP_MAP_VOP1);
             encodingOp = op + static_cast<uint32_t>(OpMapVOP3VOPX::VOP3_TO_VOP1);
@@ -459,8 +460,11 @@ void GcnDecodeContext::decodeSubDwordAddressing(InstEncoding encoding, GcnCodeSl
             m_instruction.src[1].input_modifier.abs = sdwa.src1_abs;
             m_instruction.src[1].input_modifier.sext = sdwa.src1_sext;
 
-            m_instruction.dst[0].field = sdwa.sd ? OperandField::ScalarGPR : OperandField::VccLo;
-            m_instruction.dst[0].code = sdwa.sdst;
+            m_instruction.dst[1].field =
+                sdwa.sd ? getOperandField(sdwa.sdst) : OperandField::VccLo;
+            m_instruction.dst[1].code =
+                sdwa.sd ? sdwa.sdst : static_cast<u32>(OperandField::VccLo);
+            m_instruction.dst[1].type = ScalarType::Uint64;
 
         } else if (encoding == InstEncoding::VOP1 || encoding == InstEncoding::VOP2) {
             SdwaVop12 sdwa = *reinterpret_cast<SdwaVop12*>(&m_instruction.src[0].code);
@@ -750,7 +754,7 @@ void GcnDecodeContext::decodeInstructionVOP3(uint64_t hexInstruction) {
         m_instruction.opcode =
             static_cast<Opcode>(vop2Op + static_cast<u32>(OpcodeMap::OP_MAP_VOP2));
     } else if (op >= static_cast<u32>(OpcodeVOP3::V_NOP) &&
-               op <= static_cast<u32>(OpcodeVOP3::V_SQRT_F16)) {
+               op <= static_cast<u32>(OpcodeVOP3::V_COS_F16)) {
         // Map from VOP3 to VOP1
         u32 vop1Op = op - static_cast<u32>(OpMapVOP3VOPX::VOP3_TO_VOP1);
         m_instruction.opcode =
@@ -790,8 +794,7 @@ void GcnDecodeContext::decodeInstructionVOP3(uint64_t hexInstruction) {
         }
     }
 
-    if (op >= static_cast<u32>(OpcodeVOP3::V_ADD_I32) &&
-        op <= static_cast<u32>(OpcodeVOP3::V_DIV_SCALE_F64)) {
+    if (IsVop3BEncoding(m_instruction.opcode)) {
         // VOP3B has a sdst operand.
         m_instruction.dst_count = 2;
     } else {
@@ -811,20 +814,18 @@ void GcnDecodeContext::decodeInstructionVOP3(uint64_t hexInstruction) {
             if (control.abs & (1u << i)) {
                 m_instruction.src[i].input_modifier.abs = true;
             }
+            if (control.op_sel & (1u << i)) {
+                m_instruction.src[i].op_sel.op_sel = true;
+            }
         }
+        m_instruction.dst[0].op_sel.op_sel = (control.op_sel & (1u << 3)) != 0;
         outputMod.clamp = static_cast<bool>(control.clmp);
     }
     for (u32 i = 0; i != 3; ++i) {
         if (control.neg & (1u << i)) {
             m_instruction.src[i].input_modifier.neg = true;
         }
-
-        if (control.op_sel & (1u << i)) {
-            m_instruction.src[i].op_sel.op_sel = true;
-        }
     }
-
-    m_instruction.dst[0].op_sel.op_sel = control.op_sel & (1u << 3);
 
     switch (control.omod) {
     case 0:

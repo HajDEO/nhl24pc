@@ -29,6 +29,7 @@ enum class ConditionOp : u32 {
     LE,
     TRU,
     U,
+    O,
 };
 
 enum class AtomicOp : u32 {
@@ -195,9 +196,11 @@ public:
     void V_CVT_PKRTZ_F16_F32(const GcnInst& inst);
     void V_ADD_F16(const GcnInst& inst);
     void V_SUB_F16(const GcnInst& inst);
+    void V_SUBREV_F16(const GcnInst& inst);
     void V_MUL_F16(const GcnInst& inst);
     void V_MAX_F16(const GcnInst& inst);
     void V_MIN_F16(const GcnInst& inst);
+    void V_LDEXP_F16(const GcnInst& inst);
 
     // VOP1
     void V_MOV(const GcnInst& inst);
@@ -246,10 +249,30 @@ public:
     void V_MOVRELD_B32(const GcnInst& inst);
     void V_MOVRELS_B32(const GcnInst& inst);
     void V_MOVRELSD_B32(const GcnInst& inst);
+    void V_CVT_F16_U16(const GcnInst& inst);
+    void V_CVT_F16_I16(const GcnInst& inst);
+    void V_CVT_U16_F16(const GcnInst& inst);
+    void V_CVT_I16_F16(const GcnInst& inst);
+    void V_RCP_F16(const GcnInst& inst);
+    void V_SQRT_F16(const GcnInst& inst);
+    void V_RSQ_F16(const GcnInst& inst);
+    void V_LOG_F16(const GcnInst& inst);
+    void V_EXP_F16(const GcnInst& inst);
+    void V_FREXP_MANT_F16(const GcnInst& inst);
+    void V_FREXP_EXP_I16_F16(const GcnInst& inst);
+    void V_FLOOR_F16(const GcnInst& inst);
+    void V_CEIL_F16(const GcnInst& inst);
+    void V_TRUNC_F16(const GcnInst& inst);
+    void V_RNDNE_F16(const GcnInst& inst);
+    void V_FRACT_F16(const GcnInst& inst);
+    void V_SIN_F16(const GcnInst& inst);
+    void V_COS_F16(const GcnInst& inst);
 
     // VOPC
+    void V_CMP_F16(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst);
     void V_CMP_F32(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst);
     void V_CMP_F64(ConditionOp op, bool ordered, bool set_exec, const GcnInst& inst);
+    void V_CMP_U16(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst);
     void V_CMP_U32(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst);
     void V_CMP_U64(ConditionOp op, bool is_signed, bool set_exec, const GcnInst& inst);
     void V_CMP_CLASS_F32(const GcnInst& inst);
@@ -288,6 +311,11 @@ public:
     void V_MUL_LO_U32(const GcnInst& inst);
     void V_MUL_HI_U32(bool is_signed, const GcnInst& inst);
     void V_MAD_U64_U32(const GcnInst& inst);
+    void V_ADD_NC_U16(const GcnInst& inst);
+    void V_ADD_NC_I16(const GcnInst& inst);
+    void V_SUB_NC_I16(const GcnInst& inst);
+    void V_MAD_F16(const GcnInst& inst);
+    void V_MAD_I16(const GcnInst& inst);
     void V_LSHRREV_B16(const GcnInst& inst);
     void V_ASHRREV_I16(const GcnInst& inst);
     void V_LSHLREV_B16(const GcnInst& inst);
@@ -302,11 +330,15 @@ public:
     void V_OR3_B32(const GcnInst& inst);
 
     // VOP3P
+    void V_PK_MAD_I16(const GcnInst& inst);
     void V_PK_MUL_LO_U16(const GcnInst& inst);
     void V_PK_ADD_I16(const GcnInst& inst);
     void V_PK_SUB_I16(const GcnInst& inst);
     void V_PK_LSHLREV_B16(const GcnInst& inst);
     void V_PK_LSHRREV_B16(const GcnInst& inst);
+    void V_PK_ASHRREV_I16(const GcnInst& inst);
+    void V_PK_MAX_I16(const GcnInst& inst);
+    void V_PK_MIN_I16(const GcnInst& inst);
     void V_PK_MAD_U16(const GcnInst& inst);
     void V_PK_ADD_U16(const GcnInst& inst);
     void V_PK_SUB_U16(const GcnInst& inst);
@@ -370,6 +402,7 @@ private:
     void SetDst(const InstOperand& operand, const IR::U32F32& value);
     template <bool is_signed = false>
     void SetDst16(const InstOperand& operand, const IR::U32F32& value);
+    void SetDstMix16(const InstOperand& operand, const IR::F32& value, bool hi);
     void SetDst64(const InstOperand& operand, const IR::U64F64& value_raw);
     template <typename T = IR::U32, bool is_signed = false>
     void SetDstPk(const InstOperand& operand, const pk_type<T>& value);
