@@ -130,7 +130,7 @@ LOC_GER_SIG = '67657200 ???????????? 0073776500'
 
 DEFAULT_SETTINGS = {
     'resolution': '1440', 'fullscreen': True, 'hdr': 'off', 'vsync': False, 'fps': 120,
-    'fsr': True, 'diag': False, 'lang': '', 'ru_text': False, 'stable': False,
+    'ps4pro': False, 'fsr': True, 'diag': False, 'lang': '', 'ru_text': False, 'stable': False,
 }
 
 
@@ -718,7 +718,7 @@ def cmd_install(args):
     cores = physical_cores()
     fps = 60 if not cores else 120 if cores >= 8 else 90 if cores >= 6 else 60
     v = vram_gb()
-    say('Видеопамять: %s ГБ, ядер: %s -> лимит FPS %d. PS4 Pro на Linux выключен.' % (v or '?', cores or '?', fps))
+    say('Видеопамять: %s ГБ, ядер: %s -> лимит FPS %d.' % (v or '?', cores or '?', fps))
     set_config({'readbacks_mode': 1, 'present_mode': 'Immediate', 'vblank_frequency': fps,
                 'neo_mode': False, 'extra_dmem_in_mbytes': 3500, 'full_screen': True,
                 'hdr_allowed': False, 'show_splash': True})
@@ -777,6 +777,7 @@ def cmd_settings(_):
         ('Полный экран', lambda: yn(s['fullscreen']), lambda: s.update(fullscreen=not s['fullscreen'])),
         ('Лимит FPS', lambda: str(s['fps']), lambda: s.update(fps=cycle(FPS_VALUES, int(s['fps'])))),
         ('Вертикальная синхронизация', lambda: yn(s['vsync']), lambda: s.update(vsync=not s['vsync'])),
+        ('Режим PS4 Pro', lambda: yn(s['ps4pro']), lambda: s.update(ps4pro=not s['ps4pro'])),
         ('Апскейл FSR', lambda: yn(s['fsr']), lambda: s.update(fsr=not s['fsr'])),
         ('Русский текст в игре' + ('' if has_update else ' (нужно обновление 1.60)'),
          lambda: yn(s['ru_text']), lambda: s.update(ru_text=not s['ru_text'])),
@@ -788,7 +789,6 @@ def cmd_settings(_):
         for i, (name, val, _) in enumerate(items, 1):
             print('  %2d. %-40s %s' % (i, name, val()))
         print('   P. Играть      S. Сохранить и выйти      Q. Выйти без сохранения')
-        print('  (режим PS4 Pro на Linux всегда выключен)')
         try:
             a = input('Выбор: ').strip().lower()
         except EOFError:
@@ -861,7 +861,8 @@ def prepare_launch(s):
         wh = int(sh * 0.85)
         ww = int(wh * rw / rh)
     set_config({
-        'hdr_allowed': s.get('hdr') == 'on', 'vblank_frequency': int(s['fps']), 'neo_mode': False,
+        'hdr_allowed': s.get('hdr') == 'on', 'vblank_frequency': int(s['fps']),
+        'neo_mode': bool(s.get('ps4pro', False)),
         'full_screen': bool(s['fullscreen']), 'window_width': ww, 'window_height': wh,
         'extra_dmem_in_mbytes': 0 if res in ('720', '1080', '1200') else 3500,
         'readbacks_mode': 1, 'present_mode': 'Fifo' if s['vsync'] else 'Immediate',

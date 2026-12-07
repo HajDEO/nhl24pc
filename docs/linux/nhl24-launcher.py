@@ -52,7 +52,7 @@ T = {
     frames='FRAME RATE', fpscap='FPS cap',
     fps=['60  ·  console, steadiest', '90  ·  6-core CPU', '120  ·  8+ core CPU', '144  ·  experimental'],
     vsync='V-Sync (no tearing)', quality='GRAPHICS', pro='PS4 Pro mode',
-    proTip='On Linux the PS4 Pro mode crashes the game on the first frames (texture_cache.cpp:585), so it is always off.',
+    proTip='Enables PS4 Pro (Neo) hardware mode for higher visual quality and extra memory headroom.\nRequires a capable GPU; turn off if performance drops.',
     fsr='FSR upscaling', fsrTip='Sharper picture when the game renders below the screen resolution.',
     stability='STABILITY', playtime='Played {0} h {1} min',
     stable='Stable mode (for frequent crashes)',
@@ -105,7 +105,7 @@ T = {
     frames='КАДРЫ', fpscap='Лимит FPS',
     fps=['60  ·  как на консоли, ровнее всего', '90  ·  процессор от 6 ядер', '120  ·  процессор от 8 ядер', '144  ·  эксперимент'],
     vsync='V-Sync (без разрывов кадра)', quality='ГРАФИКА', pro='Режим PS4 Pro',
-    proTip='На Linux режим PS4 Pro роняет игру на первых кадрах (texture_cache.cpp:585), поэтому он всегда выключен.',
+    proTip='Включает режим PS4 Pro (Neo): улучшенную графику и расширенный объём памяти.\nТребует более мощную видеокарту; отключи, если падает FPS.',
     fsr='Апскейл FSR', fsrTip='Чётче картинка, когда игра рендерит ниже разрешения экрана.',
     stability='СТАБИЛЬНОСТЬ', playtime='Наиграно {0} ч {1} мин',
     stable='Стабильный режим (если часто вылетает)',
@@ -855,8 +855,8 @@ class App:
         self.chk_ru.checked = self.has_update and bool(s['ru_text'])
         self.chk_ru.enabled = self.has_update
         self.chk_vsync.checked = bool(s['vsync'])
-        self.chk_pro.checked = False
-        self.chk_pro.enabled = False          # PS4 Pro (neo) mode crashes the Linux build
+        self.chk_pro.checked = bool(s.get('ps4pro', False))
+        self.chk_pro.enabled = True
         self.chk_fsr.checked = bool(s['fsr'])
         self.chk_diag.checked = bool(s['diag'])
         self.chk_stable.checked = bool(s['stable'])
@@ -972,6 +972,7 @@ class App:
         v = core.vram_gb()
         self.cb_res.select(0 if 0 < v <= 4 else 1)
         self.cb_fps.select(0)
+        self.chk_pro.set(False)
         self.chk_fsr.set(True)
         self.chk_diag.set(False)
         self.chk_stable.set(True)
@@ -1223,6 +1224,7 @@ class App:
         s['fullscreen'] = self.cb_win.index == 0
         s['hdr'] = ['off', 'on'][max(0, self.cb_hdr.index)]
         s['vsync'] = self.chk_vsync.checked
+        s['ps4pro'] = self.chk_pro.checked
         s['fps'] = FPS_VALS[max(0, self.cb_fps.index)]
         s['fsr'] = self.chk_fsr.checked
         s['diag'] = self.chk_diag.checked
