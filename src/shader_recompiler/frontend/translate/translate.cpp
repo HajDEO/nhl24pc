@@ -455,6 +455,14 @@ T Translator::GetSrc(const InstOperand& operand) {
             value = ir.FPNeg(value);
         }
     } else {
+        if (operand.sdwa_sel != SdwaSelector::Invalid && operand.sdwa_sel != SdwaSelector::Dword) {
+            const bool is_byte = operand.sdwa_sel <= SdwaSelector::Byte3;
+            const u32 offset = is_byte ? static_cast<u32>(operand.sdwa_sel) * 8u
+                                       : (operand.sdwa_sel == SdwaSelector::Word1 ? 16u : 0u);
+            const u32 width = is_byte ? 8u : 16u;
+            value = ir.BitFieldExtract(value, ir.Imm32(offset), ir.Imm32(width),
+                                       operand.input_modifier.sext);
+        }
         if (operand.input_modifier.abs) {
             value = ir.BitwiseAnd(value, ir.Imm32(0x7FFFFFFFu));
         }
@@ -488,61 +496,58 @@ T Translator::GetSrc16(const InstOperand& operand) {
         }
     }();
 
-    const auto bitcast_to_u = [&](auto value) -> IR::U32 {
-        if constexpr (is_float) {
-            return ir.BitCast<IR::U32>(value);
-        } else {
-            return value;
-        }
-    };
+    const bool is_sdwa_byte = operand.sdwa_sel <= SdwaSelector::Byte3;
+    const bool hi_half = operand.sdwa_sel == SdwaSelector::Word1 ||
+                         (operand.sdwa_sel == SdwaSelector::Invalid && operand.op_sel.op_sel);
 
-    const auto cast = [&](auto value) -> T {
-        if constexpr (is_float) {
-            return value;
-        } else {
-            return ir.BitFieldExtract(ir.BitCast<IR::U32>(value), ir.Imm32(0), ir.Imm32(16),
-                                      is_signed);
-        }
-    };
-
-    const auto op_sel = operand.op_sel.op_sel;
-
-    // nhlport: 16-bit reads of the special scalar registers (VCC, M0, SCC, EXEC) select a half of
-    // the 32-bit register value like a scalar GPR does.
     const auto from_u32 = [&](const IR::U32& u) -> T {
         if constexpr (is_float) {
-            return IR::F32{ir.CompositeExtract(ir.Unpack2x16(number_format, u), op_sel ? 1 : 0)};
+            return IR::F32{ir.CompositeExtract(ir.Unpack2x16(number_format, u), hi_half ? 1 : 0)};
+        } else if (is_sdwa_byte) {
+            const u32 offset = static_cast<u32>(operand.sdwa_sel) * 8u;
+            return ir.BitFieldExtract(u, ir.Imm32(offset), ir.Imm32(8u),
+                                      is_signed || operand.input_modifier.sext);
         } else {
-            return cast(
-                IR::F32{ir.CompositeExtract(ir.Unpack2x16(number_format, u), op_sel ? 1 : 0)});
+            return ir.BitFieldExtract(u, ir.Imm32(hi_half ? 16u : 0u), ir.Imm32(16u),
+                                      is_signed || operand.input_modifier.sext);
         }
     };
 
     T value{};
     switch (operand.field) {
     case OperandField::ScalarGPR: {
-        const auto f = ir.GetScalarReg<T>(IR::ScalarReg(operand.code));
-        value = cast(IR::F32{
-            ir.CompositeExtract(ir.Unpack2x16(number_format, bitcast_to_u(f)), op_sel ? 1 : 0)});
+        value = from_u32(ir.GetScalarReg<IR::U32>(IR::ScalarReg(operand.code)));
         break;
     }
     case OperandField::VectorGPR: {
-        const auto v = ir.GetVectorReg<T>(IR::VectorReg(operand.code));
-        value = cast(IR::F32{
-            ir.CompositeExtract(ir.Unpack2x16(number_format, bitcast_to_u(v)), op_sel ? 1 : 0)});
+        value = from_u32(ir.GetVectorReg<IR::U32>(IR::VectorReg(operand.code)));
         break;
     }
     case OperandField::ConstZero:
         value = get_imm(0U);
         break;
-    case OperandField::SignedConstIntPos:
-        value = get_imm(operand.code - SignedConstIntPosMin + 1);
+    case OperandField::SignedConstIntPos: {
+        const u32 imm_u32 = operand.code - SignedConstIntPosMin + 1;
+        if constexpr (is_float) {
+            value = from_u32(ir.Imm32(imm_u32));
+        } else {
+            value = get_imm(imm_u32);
+        }
         break;
-    case OperandField::SignedConstIntNeg:
-        value = get_imm(-s32(operand.code) + SignedConstIntNegMin - 1);
+    }
+    case OperandField::SignedConstIntNeg: {
+        const s32 imm_s32 = -s32(operand.code) + SignedConstIntNegMin - 1;
+        if constexpr (is_float) {
+            value = from_u32(ir.Imm32(static_cast<u32>(imm_s32)));
+        } else if constexpr (is_signed) {
+            value = get_imm(imm_s32);
+        } else {
+            value = get_imm(static_cast<u32>(imm_s32) & 0xFFFFu);
+        }
         break;
+    }
     case OperandField::LiteralConst:
-        value = get_imm(operand.code);
+        value = from_u32(ir.Imm32(operand.code));
         break;
     case OperandField::ConstFloatPos_1_0:
         value = get_imm(1.f);
@@ -653,6 +658,14 @@ IR::F32 Translator::GetSrcMix(const InstOperand& operand) {
         }
     };
 
+    const auto from_u32 = [&](const IR::U32& u) -> IR::F32 {
+        if (!operand.op_sel.op_sel_hi) {
+            return ir.BitCast<IR::F32>(u);
+        }
+        return IR::F32{ir.CompositeExtract(ir.Unpack2x16(AmdGpu::NumberFormat::Float, u),
+                                           operand.op_sel.op_sel ? 1 : 0)};
+    };
+
     IR::F32 value{};
     switch (operand.field) {
     case OperandField::ScalarGPR:
@@ -665,13 +678,13 @@ IR::F32 Translator::GetSrcMix(const InstOperand& operand) {
         value = get_imm(0U);
         break;
     case OperandField::SignedConstIntPos:
-        value = get_imm(operand.code - SignedConstIntPosMin + 1);
+        value = from_u32(ir.Imm32(operand.code - SignedConstIntPosMin + 1));
         break;
     case OperandField::SignedConstIntNeg:
-        value = get_imm(-s32(operand.code) + SignedConstIntNegMin - 1);
+        value = from_u32(ir.Imm32(static_cast<u32>(-s32(operand.code) + SignedConstIntNegMin - 1)));
         break;
     case OperandField::LiteralConst:
-        value = get_imm(operand.code);
+        value = from_u32(ir.Imm32(operand.code));
         break;
     case OperandField::ConstFloatPos_1_0:
         value = get_imm(1.f);
@@ -697,26 +710,25 @@ IR::F32 Translator::GetSrcMix(const InstOperand& operand) {
     case OperandField::ConstFloatNeg_4_0:
         value = get_imm(-4.0f);
         break;
-    case OperandField::VccLo: {
-        if (!operand.op_sel.op_sel_hi) {
-            value = ir.BitCast<IR::F32>(ir.GetVccLo());
-        } else if (operand.op_sel.op_sel) {
-            value = IR::F32{
-                ir.CompositeExtract(ir.Unpack2x16(AmdGpu::NumberFormat::Float, ir.GetVccLo()), 1)};
-        } else {
-            value = IR::F32{
-                ir.CompositeExtract(ir.Unpack2x16(AmdGpu::NumberFormat::Float, ir.GetVccLo()), 0)};
-        }
+    case OperandField::VccLo:
+        value = from_u32(ir.GetVccLo());
         break;
-    }
     case OperandField::VccHi:
-        UNREACHABLE();
+        value = from_u32(ir.GetVccHi());
         break;
     case OperandField::M0:
-        UNREACHABLE();
+        value = from_u32(ir.GetM0());
         break;
     case OperandField::Scc:
-        UNREACHABLE();
+        value = from_u32(IR::U32{ir.Select(ir.GetScc(), ir.Imm32(1u), ir.Imm32(0u))});
+        break;
+    case OperandField::ExecLo:
+        value = from_u32(
+            IR::U32{ir.CompositeExtract(ir.UnpackUint2x32(ir.Ballot(ir.GetExec())), 0)});
+        break;
+    case OperandField::ExecHi:
+        value = from_u32(
+            IR::U32{ir.CompositeExtract(ir.UnpackUint2x32(ir.Ballot(ir.GetExec())), 1)});
         break;
     case OperandField::Inv2Pi:
         value = get_imm(static_cast<float>(1.0f / (2.0f * std::numbers::pi)));
@@ -919,7 +931,7 @@ pk_type<T> Translator::GetSrcPk(const InstOperand& operand) {
         break;
     }
     case OperandField::LiteralConst: {
-        value = get_imm(operand.code);
+        value = extract(ir.Imm32(operand.code));
         break;
     }
     case OperandField::ConstFloatPos_1_0: {
@@ -961,6 +973,23 @@ pk_type<T> Translator::GetSrcPk(const InstOperand& operand) {
     case OperandField::VccLo:
         value = extract(ir.GetVccLo());
         break;
+    case OperandField::VccHi:
+        value = extract(ir.GetVccHi());
+        break;
+    case OperandField::M0:
+        value = extract(ir.GetM0());
+        break;
+    case OperandField::Scc:
+        value = extract(IR::U32{ir.Select(ir.GetScc(), ir.Imm32(1u), ir.Imm32(0u))});
+        break;
+    case OperandField::ExecLo:
+        value = extract(
+            IR::U32{ir.CompositeExtract(ir.UnpackUint2x32(ir.Ballot(ir.GetExec())), 0)});
+        break;
+    case OperandField::ExecHi:
+        value = extract(
+            IR::U32{ir.CompositeExtract(ir.UnpackUint2x32(ir.Ballot(ir.GetExec())), 1)});
+        break;
     default:
         UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
     }
@@ -1000,6 +1029,28 @@ void Translator::SetDst(const InstOperand& operand, const IR::U32F32& value) {
                 result = ir.FPClamp(result, ir.Imm32(0.f), ir.Imm32(1.f));
             }
         }
+    }
+
+    if (operand.sdwa_sel != SdwaSelector::Invalid && operand.sdwa_sel != SdwaSelector::Dword) {
+        const bool is_byte = operand.sdwa_sel <= SdwaSelector::Byte3;
+        const u32 offset = is_byte ? static_cast<u32>(operand.sdwa_sel) * 8u
+                                   : (operand.sdwa_sel == SdwaSelector::Word1 ? 16u : 0u);
+        const u32 width = is_byte ? 8u : 16u;
+        const IR::U32 val_u32 =
+            result.Type() == IR::Type::F32 ? ir.BitCast<IR::U32>(IR::F32{result}) : IR::U32{result};
+        IR::U32 base;
+        if (operand.sdwa_dst == SdwaDstUnused::Pad) {
+            base = ir.Imm32(0u);
+        } else if (operand.sdwa_dst == SdwaDstUnused::Sext) {
+            const IR::U32 sign_mask = ir.ShiftRightArithmetic(
+                ir.ShiftLeftLogical(val_u32, ir.Imm32(32u - width)), ir.Imm32(31u));
+            base = offset ? IR::U32{ir.ShiftLeftLogical(sign_mask, ir.Imm32(offset))} : sign_mask;
+        } else {
+            base = operand.field == OperandField::ScalarGPR
+                       ? ir.GetScalarReg<IR::U32>(IR::ScalarReg(operand.code))
+                       : ir.GetVectorReg<IR::U32>(IR::VectorReg(operand.code));
+        }
+        result = ir.BitFieldInsert(base, val_u32, ir.Imm32(offset), ir.Imm32(width));
     }
 
     switch (operand.field) {
@@ -1044,7 +1095,12 @@ void Translator::SetDst16(const InstOperand& operand, const IR::U32F32& value) {
 
     const auto cast = [&](auto value) -> IR::U32 {
         if (value.Type() == IR::Type::F32) {
-            return ir.UConvert(32, ir.BitCast<IR::U16>(IR::F16{ir.FPConvert(16, value)}));
+            if (profile.support_float16) {
+                return ir.UConvert(32, ir.BitCast<IR::U16>(IR::F16{ir.FPConvert(16, value)}));
+            }
+            const IR::U32 packed = ir.Pack2x16(AmdGpu::NumberFormat::Float,
+                                               ir.CompositeConstruct(value, ir.Imm32(0.f)));
+            return ir.BitFieldExtract(packed, ir.Imm32(0U), ir.Imm32(16U));
         } else if (value.Type() == IR::Type::U32) {
             return value;
         } else {
@@ -1052,26 +1108,68 @@ void Translator::SetDst16(const InstOperand& operand, const IR::U32F32& value) {
         }
     };
 
-    const auto op_sel = operand.op_sel.op_sel;
+    const auto result_16 = cast(result);
+    const auto write_reg = [&](const IR::U32& prev_dst) -> IR::U32 {
+        if (operand.sdwa_sel == SdwaSelector::Dword) {
+            return result_16;
+        }
+        const bool is_byte = operand.sdwa_sel <= SdwaSelector::Byte3;
+        const u32 width = is_byte ? 8u : 16u;
+        const u32 offset = is_byte ? static_cast<u32>(operand.sdwa_sel) * 8u
+                                   : ((operand.sdwa_sel == SdwaSelector::Word1 ||
+                                       (operand.sdwa_sel == SdwaSelector::Invalid &&
+                                        operand.op_sel.op_sel))
+                                          ? 16u
+                                          : 0u);
+        IR::U32 base;
+        if (operand.sdwa_dst == SdwaDstUnused::Pad) {
+            base = ir.Imm32(0u);
+        } else if (operand.sdwa_dst == SdwaDstUnused::Sext) {
+            const IR::U32 sign_mask = ir.ShiftRightArithmetic(
+                ir.ShiftLeftLogical(result_16, ir.Imm32(32u - width)), ir.Imm32(31u));
+            base = offset ? IR::U32{ir.ShiftLeftLogical(sign_mask, ir.Imm32(offset))} : sign_mask;
+        } else {
+            base = prev_dst;
+        }
+        return ir.BitFieldInsert(base, result_16, ir.Imm32(offset), ir.Imm32(width));
+    };
 
     switch (operand.field) {
     case OperandField::ScalarGPR: {
         const auto prev_dst = ir.GetScalarReg<IR::U32>(IR::ScalarReg(operand.code));
-        const auto result_16 = cast(result);
-        const auto new_dst =
-            ir.BitFieldInsert(prev_dst, result_16, ir.Imm32(op_sel ? 16 : 0), ir.Imm32(16));
-        return ir.SetScalarReg(IR::ScalarReg(operand.code), new_dst);
+        return ir.SetScalarReg(IR::ScalarReg(operand.code), write_reg(prev_dst));
     }
     case OperandField::VectorGPR: {
         const auto prev_dst = ir.GetVectorReg<IR::U32>(IR::VectorReg(operand.code));
-        const auto result_16 = cast(result);
-        const auto new_dst =
-            ir.BitFieldInsert(prev_dst, result_16, ir.Imm32(op_sel ? 16 : 0), ir.Imm32(16));
-        return ir.SetVectorReg(IR::VectorReg(operand.code), new_dst);
+        return ir.SetVectorReg(IR::VectorReg(operand.code), write_reg(prev_dst));
     }
     default:
         UNREACHABLE_MSG("Unexpected operand: {}", std::to_underlying(operand.field));
     }
+}
+
+void Translator::SetDstMix16(const InstOperand& operand, const IR::F32& value, bool hi) {
+    IR::F32 result = value;
+    if (operand.output_modifier.clamp) {
+        if (runtime_info.props.dx10_clamp) {
+            result = ir.FPSaturate(result);
+        } else {
+            result = ir.FPClamp(result, ir.Imm32(0.f), ir.Imm32(1.f));
+        }
+    }
+    IR::U32 result_f16;
+    if (profile.support_float16) {
+        const IR::F16 converted = ir.FPConvert(16, result);
+        result_f16 = ir.UConvert(32, ir.BitCast<IR::U16, IR::F16>(converted));
+    } else {
+        const IR::U32 packed =
+            ir.Pack2x16(AmdGpu::NumberFormat::Float, ir.CompositeConstruct(result, ir.Imm32(0.f)));
+        result_f16 = ir.BitFieldExtract(packed, ir.Imm32(0U), ir.Imm32(16U));
+    }
+    const IR::U32 old_value{GetSrc(operand)};
+    const IR::U32 new_value{
+        ir.BitFieldInsert(old_value, result_f16, ir.Imm32(hi ? 16U : 0U), ir.Imm32(16U))};
+    SetDst(operand, new_value);
 }
 
 template void Translator::SetDst16<false>(const InstOperand&, const IR::U32F32& value);

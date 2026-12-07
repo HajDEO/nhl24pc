@@ -158,8 +158,8 @@ Other commands:
 - `desktop --remove-wine` also removes obsolete Wine shortcuts created by older packages.
 
 The graphical launcher exposes settings implemented by the current source: render resolution,
-fullscreen/windowed mode, HDR, VSync, frame limit, FSR, safe readbacks, diagnostics, Russian game text
-and keyboard bindings. PS4 Pro mode remains disabled because it is not stable for this title.
+fullscreen/windowed mode, HDR, VSync, frame limit, PS4 Pro mode, FSR, safe readbacks, diagnostics,
+Russian game text and keyboard bindings.
 
 The portable archive places the game under `game/`, the update under `game-UPDATE/`, and
 saves/configuration under `user/`. Those same folders live under the AppImage data directory described

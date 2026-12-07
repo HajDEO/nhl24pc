@@ -415,7 +415,7 @@ bool Instance::CreateDevice() {
         }
         if (const auto family = copy_family ? copy_family : compute_family) {
             transfer_queue_family_index = *family;
-            queue_infos[num_queue_infos++] = {
+            queue_infos[num_queue_infos++] = vk::DeviceQueueCreateInfo{
                 .queueFamilyIndex = *family,
                 .queueCount = 1,
                 .pQueuePriorities = queue_priorities.data(),

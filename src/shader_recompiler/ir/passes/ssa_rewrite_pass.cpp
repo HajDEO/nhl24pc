@@ -94,6 +94,8 @@ constexpr IR::Opcode UndefOpcode(IR::RegTag tag) noexcept {
         return IR::Opcode::UndefU1;
     case RegType::VirtualReg:
         switch (tag.reg.type) {
+        case IR::Type::U16:
+            return IR::Opcode::UndefU16;
         case IR::Type::U64:
             return IR::Opcode::UndefU64;
         case IR::Type::U32:
@@ -106,6 +108,12 @@ constexpr IR::Opcode UndefOpcode(IR::RegTag tag) noexcept {
             return IR::Opcode::UndefU32x4;
         case IR::Type::F32:
             return IR::Opcode::UndefF32;
+        case IR::Type::F32x2:
+            return IR::Opcode::UndefF32x2;
+        case IR::Type::F32x3:
+            return IR::Opcode::UndefF32x3;
+        case IR::Type::F32x4:
+            return IR::Opcode::UndefF32x4;
         case IR::Type::U1:
             return IR::Opcode::UndefU1;
         default:
