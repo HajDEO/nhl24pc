@@ -429,6 +429,8 @@ struct GPUSettings {
     Setting<std::string> full_screen_mode{"Windowed"};
     Setting<std::string> present_mode{"Mailbox"};
     Setting<bool> hdr_allowed{false};
+    // nhlport: HDR output brightness in percent, applied in linear light to the PQ signal.
+    Setting<int> hdr_brightness{100};
     Setting<bool> fsr_enabled{false};
     Setting<bool> rcas_enabled{true};
     Setting<int> rcas_attenuation{250};
@@ -445,6 +447,7 @@ struct GPUSettings {
             make_override<GPUSettings>("window_height", &GPUSettings::window_height),
             make_override<GPUSettings>("window_width", &GPUSettings::window_width),
             make_override<GPUSettings>("hdr_allowed", &GPUSettings::hdr_allowed),
+            make_override<GPUSettings>("hdr_brightness", &GPUSettings::hdr_brightness),
             make_override<GPUSettings>("fsr_enabled", &GPUSettings::fsr_enabled),
             make_override<GPUSettings>("rcas_enabled", &GPUSettings::rcas_enabled),
             make_override<GPUSettings>("rcas_attenuation", &GPUSettings::rcas_attenuation),
@@ -467,7 +470,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(GPUSettings, window_width, window_height, int
                                    readbacks_mode, readback_linear_images_enabled,
                                    direct_memory_access_enabled, dump_shaders, patch_shaders,
                                    vblank_frequency, full_screen, full_screen_mode, present_mode,
-                                   hdr_allowed, fsr_enabled, rcas_enabled, rcas_attenuation,
+                                   hdr_allowed, hdr_brightness, fsr_enabled, rcas_enabled,
+                                   rcas_attenuation,
                                    userfaultfd, inline_fetch_shader, ignore_flip_rate)
 
 // -------------------------------
@@ -740,6 +744,7 @@ public:
     SETTING_FORWARD(m_gpu, InternalScreenHeight, internal_screen_height)
     SETTING_FORWARD(m_gpu, InternalScreenWidth, internal_screen_width)
     SETTING_FORWARD_BOOL(m_gpu, HdrAllowed, hdr_allowed)
+    SETTING_FORWARD(m_gpu, HdrBrightness, hdr_brightness)
     SETTING_FORWARD_BOOL(m_gpu, FsrEnabled, fsr_enabled)
     SETTING_FORWARD_BOOL(m_gpu, FlipRateIgnored, ignore_flip_rate)
     SETTING_FORWARD_BOOL(m_gpu, RcasEnabled, rcas_enabled)
