@@ -134,6 +134,7 @@ private:
     int windowHeightSetting;
     bool hdrAllowedSetting;
     int hdrBrightnessSetting;
+    int hdrPeakNitsSetting;
     bool fsrEnabledSetting;
     bool rcasEnabledSetting;
     float rcasAttenuationSetting;

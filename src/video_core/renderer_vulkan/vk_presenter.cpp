@@ -765,6 +765,9 @@ Frame* Presenter::PrepareFrame(const Libraries::VideoOut::BufferAttributeGroup& 
     pp_settings.srgb_input =
         attribute.attrib.pixel_format == Libraries::VideoOut::PixelFormat::A2R10G10B10Srgb;
     pp_settings.hdr_gain = std::clamp(EmulatorSettings.GetHdrBrightness(), 25, 400) / 100.f;
+    const int hdr_peak = EmulatorSettings.GetHdrPeakNits();
+    pp_settings.hdr_peak =
+        hdr_peak > 0 ? static_cast<float>(std::clamp(hdr_peak, 400, 10000)) : 0.f;
     pp_pass.Render(cmdbuf, image_view, image_size, *frame, pp_settings);
 
     DebugState.game_resolution = {image_size.width, image_size.height};

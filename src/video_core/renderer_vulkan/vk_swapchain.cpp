@@ -76,6 +76,25 @@ void Swapchain::Create(u32 width_, u32 height_) {
                vk::to_string(swapchain_result));
     swapchain = chain;
 
+    if (needs_hdr && instance.IsHdrMetadataSupported()) {
+        // Tell the display the content's real range (BT.2020, highlights fitted to the peak by
+        // the post process pass) so it does not tone map 10000 nit content on its own.
+        const int peak = EmulatorSettings.GetHdrPeakNits();
+        const float max_nits =
+            peak > 0 ? static_cast<float>(std::clamp(peak, 400, 10000)) : 10000.f;
+        const vk::HdrMetadataEXT metadata = {
+            .displayPrimaryRed = {.x = 0.708f, .y = 0.292f},
+            .displayPrimaryGreen = {.x = 0.170f, .y = 0.797f},
+            .displayPrimaryBlue = {.x = 0.131f, .y = 0.046f},
+            .whitePoint = {.x = 0.3127f, .y = 0.3290f},
+            .maxLuminance = max_nits,
+            .minLuminance = 0.0f,
+            .maxContentLightLevel = max_nits,
+            .maxFrameAverageLightLevel = 0.0f,
+        };
+        instance.GetDevice().setHdrMetadataEXT(swapchain, metadata);
+    }
+
     SetupImages();
     RefreshSemaphores();
 }

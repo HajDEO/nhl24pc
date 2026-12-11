@@ -13,6 +13,7 @@ layout (push_constant) uniform settings {
     bool hdr;
     bool srgb_input;
     float hdr_gain;
+    float hdr_peak;
 } pp;
 
 const float cutoff = 0.0031308, a = 1.055, b = 0.055, d = 12.92;
@@ -46,12 +47,30 @@ vec3 linear_to_pq(vec3 lin) {
     return pow((c1 + c2 * y) / (1.0 + c3 * y), vec3(m2));
 }
 
+// Rolls highlights above 65% of the display peak off towards the peak (a shoulder with unit
+// slope at the knee), scaling the colour by its brightest channel so the hue is kept.
+vec3 roll_off(vec3 nits, float peak) {
+    float m = max(nits.r, max(nits.g, nits.b));
+    float knee = 0.65 * peak;
+    if (m <= knee) {
+        return nits;
+    }
+    float room = peak - knee;
+    float x = m - knee;
+    return nits * ((knee + room * x / (x + room)) / m);
+}
+
 void main() {
     vec4 color_linear = texture(texSampler, uv);
     if (pp.hdr) {
-        // HDR frames are already PQ encoded; the brightness gain scales them in linear light.
-        if (pp.hdr_gain != 1.0) {
-            color_linear.rgb = linear_to_pq(pq_to_linear(color_linear.rgb) * pp.hdr_gain);
+        // HDR frames are already PQ encoded; the brightness gain scales them in linear light,
+        // then highlights are fitted to the display's peak.
+        if (pp.hdr_gain != 1.0 || pp.hdr_peak > 0.0) {
+            vec3 nits = pq_to_linear(color_linear.rgb) * (10000.0 * pp.hdr_gain);
+            if (pp.hdr_peak > 0.0) {
+                nits = roll_off(nits, pp.hdr_peak);
+            }
+            color_linear.rgb = linear_to_pq(nits / 10000.0);
         }
         color = color_linear;
     } else {

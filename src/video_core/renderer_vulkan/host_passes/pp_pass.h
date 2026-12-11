@@ -19,6 +19,7 @@ public:
         u32 hdr = 0;
         u32 srgb_input = 0;
         float hdr_gain = 1.0f;
+        float hdr_peak = 0.0f; ///< nits, 0 = no highlight roll-off
     };
 
     void Create(vk::Device device, vk::Format surface_format);

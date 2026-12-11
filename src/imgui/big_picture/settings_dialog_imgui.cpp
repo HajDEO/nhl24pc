@@ -62,6 +62,7 @@ void SettingsWindow::LoadSettings(std::string profile) {
     windowWidthSetting = EmulatorSettings.GetWindowWidth();
     hdrAllowedSetting = EmulatorSettings.IsHdrAllowed();
     hdrBrightnessSetting = EmulatorSettings.GetHdrBrightness();
+    hdrPeakNitsSetting = EmulatorSettings.GetHdrPeakNits();
     fsrEnabledSetting = EmulatorSettings.IsFsrEnabled();
     rcasEnabledSetting = EmulatorSettings.IsRcasEnabled();
     rcasAttenuationSetting = static_cast<float>(EmulatorSettings.GetRcasAttenuation() * 0.001f);
@@ -119,6 +120,7 @@ void SettingsWindow::SaveSettings(std::string profile) {
     EmulatorSettings.SetWindowWidth(windowWidthSetting, isSpecific);
     EmulatorSettings.SetHdrAllowed(hdrAllowedSetting, isSpecific);
     EmulatorSettings.SetHdrBrightness(hdrBrightnessSetting, isSpecific);
+    EmulatorSettings.SetHdrPeakNits(hdrPeakNitsSetting, isSpecific);
     EmulatorSettings.SetFsrEnabled(fsrEnabledSetting, isSpecific);
     EmulatorSettings.SetRcasEnabled(rcasEnabledSetting, isSpecific);
     EmulatorSettings.SetRcasAttenuation(static_cast<int>(rcasAttenuationSetting * 1000),
@@ -726,6 +728,8 @@ void SettingsWindow::DrawSettingsTable(SettingsCategory category) {
             AddSettingCheckbox("Enable HDR", hdrAllowedSetting);
             if (hdrAllowedSetting) {
                 AddSettingSliderInt("HDR Brightness (%)", hdrBrightnessSetting, 25, 400);
+                AddSettingSliderInt("HDR Peak Brightness (nits, 0 = off)", hdrPeakNitsSetting, 0,
+                                    4000);
             }
             AddSettingCheckbox("Enable FSR", fsrEnabledSetting);
 
