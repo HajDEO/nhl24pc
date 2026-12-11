@@ -636,6 +636,34 @@ void Runtime::ClearImage(VideoCore::Image* dst, const VideoCore::SubresourceRang
     dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
 }
 
+void Runtime::ZeroImage(VideoCore::Image* dst) {
+    SetBackingSamples(dst, dst->info.num_samples, false);
+    scheduler.EndRendering();
+
+    if (Transit(dst, vk::ImageLayout::eTransferDstOptimal, vk::PipelineStageFlagBits2::eClear,
+                vk::AccessFlagBits2::eTransferWrite)) {
+        FlushBarriers();
+    }
+
+    const vk::ImageSubresourceRange range = {
+        .aspectMask = dst->aspect_mask,
+        .baseMipLevel = 0,
+        .levelCount = VK_REMAINING_MIP_LEVELS,
+        .baseArrayLayer = 0,
+        .layerCount = VK_REMAINING_ARRAY_LAYERS,
+    };
+    const auto cmdbuf = scheduler.CommandBuffer();
+    if (dst->info.props.is_depth) {
+        cmdbuf.clearDepthStencilImage(dst->GetImage(), vk::ImageLayout::eTransferDstOptimal,
+                                      vk::ClearDepthStencilValue{}, range);
+    } else {
+        cmdbuf.clearColorImage(dst->GetImage(), vk::ImageLayout::eTransferDstOptimal,
+                               vk::ClearColorValue{}, range);
+    }
+
+    dst->flags &= ~VideoCore::ImageFlagBits::Dirty;
+}
+
 void Runtime::SetBackingSamples(VideoCore::Image* image, u32 num_samples, bool copy_backing) {
     auto& backing = image->backing;
     auto& backing_images = image->backing_images;

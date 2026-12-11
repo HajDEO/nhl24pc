@@ -11,6 +11,7 @@
 #include "common/path_util.h"
 #include <tuple>
 #include <limits>
+#include <utility>
 #include <xxhash.h>
 
 #include "common/assert.h"
@@ -95,6 +96,8 @@ void TextureCache::DownloadImageMemory(ImageId image_id, bool sync) {
     if (False(image.flags & ImageFlagBits::GpuModified)) {
         return;
     }
+    // The download writes the image back to guest memory, which is no longer stale.
+    ForgetStaleMemory(image.info.guest_address, image.info.guest_size);
     const u32 download_size = image.info.pitch * image.info.size.height * image.info.size.depth *
                               image.info.resources.layers * (image.info.num_bits / 8);
     ASSERT(download_size <= image.info.guest_size);
@@ -139,6 +142,7 @@ void TextureCache::MarkAsMaybeDirty(ImageId image_id, Image& image) {
         image.hash = XXH3_64bits(addr, image.info.guest_size);
     }
     image.flags |= ImageFlagBits::MaybeCpuDirty;
+    image.guest_memory_stale = false;
     UntrackImage(image_id);
 }
 
@@ -161,6 +165,7 @@ static bool SkipSmallGpuInvalidations() {
 void TextureCache::InvalidateMemory(VAddr addr, size_t size, bool from_cp) {
     const auto pages_start = PageManager::GetPageAddr(addr);
     const auto pages_end = PageManager::GetNextPageAddr(addr + size - 1);
+    ForgetStaleMemory(addr, size);
 
     SmallVector<ImageId, 8> image_ids;
     ForEachImageInRegion(pages_start, pages_end - pages_start,
@@ -196,9 +201,11 @@ void TextureCache::InvalidateMemory(VAddr addr, size_t size, bool from_cp) {
                 image.cp_written = true;
                 image.streamed = false;
                 image.flags |= ImageFlagBits::CpuDirty;
+                image.guest_memory_stale = false;
                 continue;
             }
             image.flags |= ImageFlagBits::CpuDirty;
+            image.guest_memory_stale = false;
             UntrackImage(image_id);
             ++image.cpu_fault_count;
             {
@@ -237,6 +244,7 @@ void TextureCache::InvalidateMemory(VAddr addr, size_t size, bool from_cp) {
 }
 
 void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t max_size) {
+    ForgetStaleMemory(address, max_size);
     ForEachImageInRegion(address, max_size, [&](ImageId image_id, Image& image) {
         // Only consider images that match base address.
         // TODO: Maybe also consider subresources
@@ -265,6 +273,7 @@ void TextureCache::InvalidateMemoryFromGPU(VAddr address, size_t max_size) {
         }
         Diag::C::tc_gpu_inval.fetch_add(1, std::memory_order_relaxed);
         image.flags |= ImageFlagBits::GpuDirty;
+        image.guest_memory_stale = false;
     });
 }
 
@@ -276,6 +285,7 @@ void TextureCache::UnmapMemory(VAddr cpu_addr, size_t size) {
         VideoCore::Perf::NoteFree(VideoCore::Perf::FreeUnmap);
         FreeImage(id);
     }
+    ForgetStaleMemory(cpu_addr, size);
 }
 
 ImageId TextureCache::ResolveDepthOverlap(const ImageInfo& requested_info, BindingType binding,
@@ -733,6 +743,83 @@ void TextureCache::ApplyRememberedMips(ImageInfo& info) const {
     info.UpdateSize();
 }
 
+void TextureCache::RememberStaleMemory(Image& image) {
+    // Only images whose newest data is on the GPU: guest memory is then behind them.
+    if (!image.SafeToDownload()) {
+        return;
+    }
+    using Interval = boost::icl::interval<VAddr>;
+    const VAddr begin = image.info.guest_address;
+    const VAddr end = begin + image.info.guest_size;
+    const auto bytes = Interval::right_open(begin, end);
+    {
+        std::shared_lock lk{stale_memory_mutex};
+        if (boost::icl::contains(stale_bytes, bytes)) {
+            return;
+        }
+    }
+    // Only whole pages are watched: a page shared with other data would fault on every write to
+    // that data. The bytes of a shared page are dropped when a write to them is seen, as the
+    // image itself treats writes next to it.
+    const VAddr pages_begin = PageManager::GetNextPageAddr(begin - 1);
+    const VAddr pages_end = PageManager::GetPageAddr(end);
+    std::scoped_lock lk{stale_memory_mutex};
+    stale_bytes += bytes;
+    if (pages_begin < pages_end) {
+        boost::icl::interval_set<VAddr> new_pages{Interval::right_open(pages_begin, pages_end)};
+        new_pages -= stale_pages;
+        for (const auto& interval : new_pages) {
+            tracker.UpdatePageWatchers(interval.lower(), interval.upper() - interval.lower(),
+                                       PageOp::Track);
+        }
+        stale_pages += new_pages;
+    }
+}
+
+void TextureCache::ForgetStaleMemory(VAddr address, size_t size) {
+    if (size == 0) {
+        return;
+    }
+    using Interval = boost::icl::interval<VAddr>;
+    const auto written = Interval::right_open(address, address + size);
+    const auto pages = Interval::right_open(PageManager::GetPageAddr(address),
+                                            PageManager::GetNextPageAddr(address + size - 1));
+    {
+        std::shared_lock lk{stale_memory_mutex};
+        if (!boost::icl::intersects(stale_bytes, written) &&
+            !boost::icl::intersects(stale_pages, pages)) {
+            return;
+        }
+    }
+    std::scoped_lock lk{stale_memory_mutex};
+    stale_bytes -= written;
+    // Writes to an unwatched page go unseen from here on, so drop all of it.
+    const auto watched = stale_pages & pages;
+    for (const auto& interval : watched) {
+        tracker.UpdatePageWatchers(interval.lower(), interval.upper() - interval.lower(),
+                                   PageOp::Untrack);
+    }
+    stale_pages -= watched;
+    stale_bytes -= watched;
+}
+
+size_t TextureCache::StaleBytes(VAddr address, size_t size) {
+    const auto window = boost::icl::interval<VAddr>::right_open(address, address + size);
+    std::shared_lock lk{stale_memory_mutex};
+    return boost::icl::length(stale_bytes & window);
+}
+
+void TextureCache::MarkIfGuestMemoryStale(Image& image) {
+    const auto& info = image.info;
+    const size_t stale = StaleBytes(info.guest_address, info.guest_size);
+    image.guest_memory_stale = stale == info.guest_size;
+    // Parts of the memory under a new image often were never written by an image, or dropped
+    // out of the record (e.g. when metadata of an older image in the same pool is cleared).
+    // Uploading the stale part along with them shows old frames laid out for another size, so
+    // the upload zeroes the stale bytes and keeps the rest.
+    image.zero_stale_bytes = stale != 0 && !image.guest_memory_stale;
+}
+
 ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
     VideoCore::Perf::tc_expand.fetch_add(1, std::memory_order_relaxed);
     {
@@ -752,12 +839,14 @@ ImageId TextureCache::ExpandImage(const ImageInfo& info, ImageId image_id) {
         slot_images[image_id].info.resources.layers == info.resources.layers) {
         ApplyRememberedMips(expanded_info);
     }
+    RememberStaleMemory(slot_images[image_id]);
     const auto new_image_id = slot_images.Insert(instance, runtime, slot_image_views, expanded_info);
     RegisterImage(new_image_id);
 
     auto& src_image = slot_images[image_id];
     auto& new_image = slot_images[new_image_id];
 
+    MarkIfGuestMemoryStale(new_image);
     RefreshImage(new_image);
     runtime.CopyImage(&src_image, &new_image);
 
@@ -863,6 +952,7 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
             ApplyRememberedMips(new_info);
         }
         image_id = slot_images.Insert(instance, runtime, slot_image_views, new_info);
+        MarkIfGuestMemoryStale(slot_images[image_id]);
         RegisterImage(image_id);
     }
 
@@ -920,6 +1010,9 @@ ImageView& TextureCache::FindTexture(ImageId image_id, const ImageDesc& desc) {
         }
     }
     UpdateImage(image_id);
+    if (desc.type == BindingType::Storage) {
+        RememberStaleMemory(image);
+    }
     return image.FindView(desc.view_info);
 }
 
@@ -932,6 +1025,7 @@ ImageView& TextureCache::FindRenderTarget(ImageId image_id, const ImageDesc& des
     }
     image.usage.render_target = 1u;
     UpdateImage(image_id);
+    RememberStaleMemory(image);
 
     // Register meta data for this color buffer
     if (desc.info.meta_info.cmask_addr) {
@@ -950,6 +1044,7 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
     image.flags |= ImageFlagBits::GpuModified;
     image.usage.depth_target = 1u;
     UpdateImage(image_id);
+    RememberStaleMemory(image);
 
     // Register meta data for this depth buffer
     if (desc.info.meta_info.htile_addr) {
@@ -1056,6 +1151,12 @@ void TextureCache::RefreshImage(Image& image) {
         image.hash = hash;
     }
 
+    if (image.guest_memory_stale && !image.info.props.is_block) {
+        image.guest_memory_stale = false;
+        runtime.ZeroImage(&image);
+        return;
+    }
+
     const u32 num_layers = image.info.resources.layers;
     const u32 num_mips = image.info.resources.levels;
     const bool is_gpu_modified = True(image.flags & ImageFlagBits::GpuModified);
@@ -1105,8 +1206,19 @@ void TextureCache::RefreshImage(Image& image) {
 
     scheduler.EndRendering();
 
-    const auto [in_buffer, in_offset] =
-        buffer_cache.ObtainBufferForImage(image.info.guest_address, image.info.guest_size);
+    SmallVector<std::pair<VAddr, VAddr>, 16> zero_ranges;
+    if (std::exchange(image.zero_stale_bytes, false)) {
+        using Interval = boost::icl::interval<VAddr>;
+        std::shared_lock lk{stale_memory_mutex};
+        const auto stale =
+            stale_bytes & Interval::right_open(image.info.guest_address,
+                                               image.info.guest_address + image.info.guest_size);
+        for (const auto& interval : stale) {
+            zero_ranges.emplace_back(interval.lower(), interval.upper());
+        }
+    }
+    const auto [in_buffer, in_offset] = buffer_cache.ObtainBufferForImage(
+        image.info.guest_address, image.info.guest_size, zero_ranges);
     const auto [buffer, offset] = tile_manager.DetileImage(in_buffer, in_offset, image.info);
     for (auto& copy : image_copies) {
         copy.bufferOffset += offset;

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <magic_enum/magic_enum.hpp>
 
 #include "common/diag_log.h"
@@ -417,13 +418,21 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
     return {arena, arena->Offset(device_addr)};
 }
 
-std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(VAddr device_addr, u32 size) {
+std::pair<const Buffer*, u64> BufferCache::ObtainBufferForImage(
+    VAddr device_addr, u32 size, std::span<const std::pair<VAddr, VAddr>> zero_ranges) {
     if (IsRegionGpuModified(device_addr, size)) {
         return ObtainBuffer(device_addr, size, false);
     }
     const auto staging = staging_pool.Request(size, VideoCore::MemoryType::HostUncached,
                                               instance.StorageMinAlignment());
     memory->CopySparseMemory(device_addr, staging.mapped, staging.size);
+    for (const auto& [begin, end] : zero_ranges) {
+        const VAddr first = std::max(begin, device_addr);
+        const VAddr last = std::min<VAddr>(end, device_addr + size);
+        if (first < last) {
+            std::memset(staging.mapped + (first - device_addr), 0, last - first);
+        }
+    }
     staging.Flush();
     return {staging.buffer, staging.offset};
 }

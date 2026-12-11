@@ -4,9 +4,11 @@
 #pragma once
 
 #include <mutex>
+#include <shared_mutex>
 #include <vector>
 #include <absl/container/flat_hash_map.h>
 #include <absl/container/flat_hash_set.h>
+#include <boost/icl/interval_set.hpp>
 
 #include "common/lru_cache.h"
 #include "common/multi_level_page_table.h"
@@ -157,6 +159,7 @@ public:
             if (image.streamed_refresh_frame != frame) {
                 image.streamed_refresh_frame = frame;
                 image.flags |= ImageFlagBits::CpuDirty;
+                image.guest_memory_stale = false;
             }
         } else {
             TrackImage(image_id);
@@ -392,6 +395,7 @@ private:
 
     /// Removes image from the cache and schedules it for deletion.
     void FreeImage(ImageId image_id) {
+        RememberStaleMemory(slot_images[image_id]);
         {
             std::scoped_lock lk{slot_images[image_id].mutex};
             UntrackImage(image_id);
@@ -399,6 +403,19 @@ private:
         UnregisterImage(image_id);
         DeleteImage(image_id);
     }
+
+    /// Records the memory of an image as stale when its newest data is on the GPU.
+    void RememberStaleMemory(Image& image);
+
+    /// Drops the pages of a written range from the stale memory record.
+    void ForgetStaleMemory(VAddr address, size_t size);
+
+    /// Bytes of the range that are in the stale memory record.
+    size_t StaleBytes(VAddr address, size_t size);
+
+    /// Marks a new image over stale memory for a zero fill, or for an upload that zeroes the
+    /// stale bytes when only part of its memory is stale.
+    void MarkIfGuestMemoryStale(Image& image);
 
     void GarbageCollectImages();
     void GarbageCollectSamplers();
@@ -439,6 +456,11 @@ private:
     Common::LRUCache<Sampler> sampler_lru_cache;
     const bool readback_linear_images;
     std::mutex download_images_mutex;
+    /// nhlport: guest memory that is behind images whose newest data is on the GPU, and the
+    /// whole pages of it that stay write-watched so any write removes them from the record.
+    boost::icl::interval_set<VAddr> stale_bytes;
+    boost::icl::interval_set<VAddr> stale_pages;
+    std::shared_mutex stale_memory_mutex;
     struct MetaDataInfo {
         MetaType type;
         s32 clear_mask = -1;
