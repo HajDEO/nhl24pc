@@ -1574,6 +1574,12 @@ void TextureCache::LinkMeta(Image& image, MetaType type, VAddr address, s32 init
     }
     auto [it, inserted] =
         surface_metas.try_emplace(address, MetaDataInfo{.type = type, .clear_mask = initial_clear_mask});
+    // Targets are re-described at new addresses as the render resolution changes, so the
+    // metadata of one target can land where another, still cached target keeps a different
+    // kind (a colour CMASK over an old depth HTILE). The memory is what the target bound now
+    // says it is; a stale type hands shaders that read it the wrong fill.
+    const bool retyped = !inserted && it->second.type != type;
+    it->second.type = type;
     if (new_link) {
         // Counted through image.meta_links rather than info.meta_info: the latter already holds
         // the address for images created from the colour / depth buffer registers, which left
@@ -1582,7 +1588,7 @@ void TextureCache::LinkMeta(Image& image, MetaType type, VAddr address, s32 init
         link = address;
         ++it->second.refs;
     }
-    if (inserted || new_link) {
+    if (inserted || new_link || retyped) {
         const auto& i = image.info;
         it->second.owner = fmt::format("{}x{} {} mips {} layers {} @ {:#x}{}", i.size.width,
                                        i.size.height, vk::to_string(i.pixel_format),
