@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <array>
 #include <mutex>
 #include <shared_mutex>
 #include <vector>
@@ -435,6 +436,20 @@ private:
     PageManager& tracker;
     PageTable page_table;
     Common::SlotVector<Image> slot_images;
+    /// Images registered or unregistered so far; a lookup result is reused only while it holds.
+    u64 image_set_generation{1};
+    struct ExactMatch {
+        VAddr guest_address{};
+        u64 guest_size{};
+        Extent3D size{};
+        vk::Format pixel_format{};
+        AmdGpu::ImageType type{};
+        bool exact_fmt{};
+        u64 generation{};
+        ImageId image_id{};
+    };
+    /// Recent lookups that had a single exact match, so repeated binds can skip the region walk.
+    std::array<ExactMatch, 1024> exact_matches{};
     Common::SlotVector<ImageView> slot_image_views;
     Common::SlotVector<Sampler> slot_samplers;
     BlitHelper blit_helper;

@@ -864,11 +864,28 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
     const auto& info = desc.info;
     ASSERT(info.guest_address != 0);
 
-    SmallVector<ImageId, 8> image_ids;
-    ForEachImageInRegion(info.guest_address, info.guest_size,
-                         [&](ImageId image_id, Image& image) { image_ids.push_back(image_id); });
+    // The set of images has not changed since this exact lookup last had a single match, so it
+    // would find the same image again.
+    const size_t match_slot =
+        ((info.guest_address >> 8) ^ (info.guest_size >> 12) ^ info.size.width ^
+         (info.size.height << 4) ^ (static_cast<u32>(info.pixel_format) << 2)) %
+        exact_matches.size();
+    ExactMatch& match = exact_matches[match_slot];
+    const bool match_valid = match.generation == image_set_generation &&
+                             match.guest_address == info.guest_address &&
+                             match.guest_size == info.guest_size && match.size == info.size &&
+                             match.pixel_format == info.pixel_format && match.type == info.type &&
+                             match.exact_fmt == exact_fmt;
 
-    ImageId image_id{};
+    SmallVector<ImageId, 8> image_ids;
+    if (!match_valid) {
+        ForEachImageInRegion(
+            info.guest_address, info.guest_size,
+            [&](ImageId image_id, Image& image) { image_ids.push_back(image_id); });
+    }
+
+    ImageId image_id = match_valid ? match.image_id : ImageId{};
+    u32 num_exact = 0;
 
     // Check for a perfect match first
     for (const auto& cache_id : image_ids) {
@@ -910,6 +927,19 @@ ImageId TextureCache::FindImage(ImageDesc& desc, bool exact_fmt) {
             NoteStaleAlias(image_id);
         }
         image_id = cache_id;
+        ++num_exact;
+    }
+    if (num_exact == 1) {
+        match = {
+            .guest_address = info.guest_address,
+            .guest_size = info.guest_size,
+            .size = info.size,
+            .pixel_format = info.pixel_format,
+            .type = info.type,
+            .exact_fmt = exact_fmt,
+            .generation = image_set_generation,
+            .image_id = image_id,
+        };
     }
 
     // Try to resolve overlaps (if any)
@@ -1252,6 +1282,7 @@ void TextureCache::RegisterImage(ImageId image_id) {
     ASSERT_MSG(False(image.flags & ImageFlagBits::Registered),
                "Trying to register an already registered image");
     image.flags |= ImageFlagBits::Registered;
+    ++image_set_generation;
     VideoCore::Perf::tc_images.fetch_add(1, std::memory_order_relaxed);
     VideoCore::Perf::tc_created.fetch_add(1, std::memory_order_relaxed);
     if (VideoCore::Perf::draw_trace.load(std::memory_order_relaxed)) {
@@ -1280,6 +1311,7 @@ void TextureCache::UnregisterImage(ImageId image_id) {
     ASSERT_MSG(True(image.flags & ImageFlagBits::Registered),
                "Trying to unregister an already unregistered image");
     image.flags &= ~ImageFlagBits::Registered;
+    ++image_set_generation;
     VideoCore::Perf::tc_images.fetch_sub(1, std::memory_order_relaxed);
     if (VideoCore::Perf::draw_trace.load(std::memory_order_relaxed)) {
         const auto& i = image.info;
