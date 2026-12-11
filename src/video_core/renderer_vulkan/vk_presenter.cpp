@@ -211,6 +211,10 @@ static std::vector<std::filesystem::path> BuildScreenshotPaths(const ScreenshotK
     return paths;
 }
 
+// Presentation frames are 10 bits per channel so PQ encoded HDR output keeps the game's precision
+// on its way to the HDR10 swapchain (an 8-bit frame would band). SDR output is unaffected.
+static constexpr vk::Format FrameFormat = vk::Format::eA2B10G10R10UnormPack32;
+
 static float PqToNits(const float encoded) {
     // ST.2084 inverse EOTF
     constexpr float m1 = 2610.0f / 16384.0f;
@@ -493,7 +497,7 @@ Presenter::Presenter(Frontend::WindowSDL& window_, AmdGpu::Liverpool* liverpool_
         static_cast<float>(EmulatorSettings.GetRcasAttenuation() / 1000.f);
 
     fsr_pass.Create(device, instance.GetAllocator(), num_images);
-    pp_pass.Create(device, swapchain.GetSurfaceFormat().format);
+    pp_pass.Create(device, FrameFormat);
 
     ImGui::Layer::AddLayer(Common::Singleton<Core::Devtools::Layer>::Instance());
     ImGui::Friends::Register();
@@ -548,7 +552,7 @@ void Presenter::RecreateFrame(Frame* frame, u32 width, u32 height) {
         vmaDestroyImage(instance.GetAllocator(), frame->image, frame->allocation);
     }
 
-    const vk::Format format = swapchain.GetSurfaceFormat().format;
+    const vk::Format format = FrameFormat;
     const vk::ImageCreateInfo image_info = {
         .flags = vk::ImageCreateFlagBits::eMutableFormat,
         .imageType = vk::ImageType::e2D,
