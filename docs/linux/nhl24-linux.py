@@ -11,11 +11,12 @@
 #   ./nhl24-linux.py status                          what is installed / patched
 #   ./nhl24-linux.py mod [install|remove|status]     Russia / Belarus national teams mod
 #   ./nhl24-linux.py desktop [--remove-wine]         menu + desktop shortcuts (and remove old Wine ones)
+#   ./nhl24-linux.py gamepad                         connect paired Bluetooth gamepads (DualShock 4 copies too)
 #
 # Game patches are found by byte signatures, checked before writing, and work on
 # CUSA37934 (EU) and CUSA37933 (US), versions 1.00 and 1.60.
 
-import json, os, re, shutil, struct, subprocess, sys
+import json, os, re, shutil, struct, subprocess, sys, time
 
 ROOT = os.path.dirname(os.path.realpath(__file__))
 REPO_ROOT = os.path.realpath(os.path.join(ROOT, '..', '..'))
@@ -130,7 +131,7 @@ LOC_GER_SIG = '67657200 ???????????? 0073776500'
 
 DEFAULT_SETTINGS = {
     'resolution': '1440', 'fullscreen': True, 'hdr': 'off', 'vsync': False, 'fps': 120,
-    'fsr': True, 'diag': False, 'lang': '', 'ru_text': False, 'stable': False,
+    'fsr': True, 'diag': False, 'lang': '', 'ru_text': False, 'stable': False, 'pad_compat': True,
 }
 
 
@@ -781,6 +782,7 @@ def cmd_settings(_):
         ('Русский текст в игре' + ('' if has_update else ' (нужно обновление 1.60)'),
          lambda: yn(s['ru_text']), lambda: s.update(ru_text=not s['ru_text'])),
         ('Стабильный режим (если вылетает)', lambda: yn(s['stable']), lambda: s.update(stable=not s['stable'])),
+        ('Совместимый режим DualShock 4', lambda: yn(s['pad_compat']), lambda: s.update(pad_compat=not s['pad_compat'])),
         ('Диагностика', lambda: yn(s['diag']), lambda: s.update(diag=not s['diag'])),
     ]
     while True:
@@ -826,6 +828,81 @@ def gpu_names():
         except Exception:
             pass
     return names
+
+
+SONY_PADS = {'05C4': 'PS4', '09CC': 'PS4', '0BA0': 'PS4', '0CE6': 'PS5', '0DF2': 'PS5'}
+
+
+def generic_sony_pads():
+    """Sony gamepads bound to hid-generic instead of hid-sony / hid-playstation: usually third-party
+    DualShock 4 copies that do not answer feature-report requests. SDL's native PS4/PS5 driver
+    cannot open them, the plain joystick path can."""
+    found = set()
+    base = '/sys/bus/hid/devices'
+    try:
+        for d in os.listdir(base):
+            m = re.match(r'[0-9A-F]{4}:054C:([0-9A-F]{4})\.', d, re.I)
+            if not m or m.group(1).upper() not in SONY_PADS:
+                continue
+            drv = os.path.join(base, d, 'driver')
+            if os.path.islink(drv) and os.path.basename(os.readlink(drv)) == 'hid-generic':
+                found.add(SONY_PADS[m.group(1).upper()])
+    except OSError:
+        pass
+    return found
+
+
+def bt_controllers():
+    """Paired Bluetooth gamepads as [(mac, name, connected)]."""
+    if not shutil.which('bluetoothctl'):
+        return []
+    out = []
+    try:
+        lst = subprocess.run(['bluetoothctl', 'devices', 'Paired'], capture_output=True, text=True, timeout=5).stdout
+        if not lst.strip():
+            lst = subprocess.run(['bluetoothctl', 'devices'], capture_output=True, text=True, timeout=5).stdout
+        for mac, name in re.findall(r'Device ([0-9A-F:]{17}) (.+)', lst, re.I):
+            info = subprocess.run(['bluetoothctl', 'info', mac], capture_output=True, text=True, timeout=5).stdout
+            if 'Paired: yes' not in info:
+                continue
+            if re.search(r'Icon: input-gaming|Wireless Controller|DualSense|DualShock|Gamepad|Controller', info + name):
+                out.append((mac, name.strip(), 'Connected: yes' in info))
+    except Exception:
+        pass
+    return out
+
+
+def connect_bt_controller(mac, tries=3):
+    """bluetoothctl connect with retries (DS4 copies often need two or three attempts)."""
+    for _ in range(tries):
+        try:
+            r = subprocess.run(['bluetoothctl', 'connect', mac], capture_output=True, text=True, timeout=25)
+            if 'Connection successful' in r.stdout:
+                return True
+        except Exception:
+            pass
+        time.sleep(2)
+    return False
+
+
+def cmd_gamepad(_):
+    """gamepad: connect every paired Bluetooth gamepad that is not connected yet."""
+    pads = bt_controllers()
+    if not pads:
+        fail('Сопряжённый Bluetooth-геймпад не найден. Сопрягите его (DualShock 4: зажать Share + PS):\n'
+             '  bluetoothctl scan bredr   затем pair / trust / connect АДРЕС')
+    for mac, name, connected in pads:
+        if connected:
+            say('%s (%s): уже подключён' % (name, mac), 'ok')
+            continue
+        say('%s (%s): подключаю... (панель должна быстро мигать: Share + PS)' % (name, mac))
+        if connect_bt_controller(mac):
+            say('%s: подключён' % name, 'ok')
+        else:
+            say('%s: не удалось подключить' % name, 'err')
+    kinds = generic_sony_pads()
+    if kinds:
+        say('Геймпады-копии на hid-generic: %s - совместимый режим включится сам.' % ', '.join(sorted(kinds)), 'warn')
 
 
 def prepare_launch(s):
@@ -876,6 +953,14 @@ def prepare_launch(s):
             env[key] = val
         else:
             env.pop(key, None)
+    # DualShock 4 compatibility (default on): SDL opens the pad through the system joystick driver
+    # instead of its own PS4 protocol. Needed for third-party DS4 copies (otherwise the pad is opened
+    # but does not react, or freezes until it is powered off); with an original pad only gyro and
+    # light bar control are lost. A Sony-ID pad left on hid-generic is detected and handled the same way.
+    if s.get('pad_compat', True):
+        env['SDL_JOYSTICK_HIDAPI_PS4'] = '0'
+    for kind in generic_sony_pads():
+        env.setdefault('SDL_JOYSTICK_HIDAPI_' + kind, '0')
     return env
 
 
@@ -1125,13 +1210,13 @@ def cmd_mod(args):
 
 
 COMMANDS = {'desktop': cmd_desktop, 'install': cmd_install, 'update': cmd_update, 'remove-update': cmd_remove_update,
-            'settings': cmd_settings, 'play': cmd_play, 'status': cmd_status, 'mod': cmd_mod}
+            'settings': cmd_settings, 'play': cmd_play, 'status': cmd_status, 'mod': cmd_mod, 'gamepad': cmd_gamepad}
 
 if __name__ == '__main__':
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:
         print(__doc__ or '', end='')
         print('Команды: install BASE.pkg [UPDATE.pkg] | update UPDATE.pkg | remove-update | settings | play | status |\n'
-              '         mod [install|remove|status] | desktop [--remove-wine] [--no-desktop]')
+              '         mod [install|remove|status] | desktop [--remove-wine] [--no-desktop] | gamepad')
         sys.exit(0 if len(sys.argv) < 2 else 1)
     try:
         COMMANDS[sys.argv[1]](sys.argv[2:])

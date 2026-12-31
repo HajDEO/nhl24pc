@@ -59,6 +59,10 @@ T = {
     stableTip='Turn on if the game often crashes or freezes ("device lost", crash on the second match, on goals).\n'
               'The emulator then reads data back from the video card in the safest way.\nCosts a few FPS; leave it off if the game runs fine.',
     stableHint='\n\nAlso turn on "Stable mode" in the launcher.',
+    padc='DualShock 4 compatible mode (for copies)',
+    padcTip='The gamepad is opened through the system joystick driver instead of SDL\'s own PS4 protocol.\n'
+            'Needed for non-original DualShock 4 (otherwise it does not react in the game or freezes).\n'
+            'With an original pad you only lose gyro and light bar control.',
     diag='Diagnostics (detailed log)', diagTip='Only when something is wrong: writes a detailed log for the crash report. Costs some FPS.',
     play='PLAY', install='Install PKG', installing='Installing…', installTitle='Install NHL 24 package',
     installDone='Package installed successfully.', installFail='Package installation failed:\n{0}',
@@ -95,6 +99,12 @@ T = {
               'or press "Weak PC preset" in the launcher.',
     crashOther='The game crashed (game {0}).\n\nIf it keeps crashing, try "Weak PC preset" in the launcher.',
     readme='README_ENG.txt', noGuide='Guide not found: {0}',
+    pad='Gamepad',
+    padHow='Turn the gamepad on in pairing mode: hold Share + PS until the light bar flashes fast (double flashes), then press OK.',
+    padNone='No paired Bluetooth gamepad found.\n\nPair it once in the system Bluetooth settings (DualShock 4: hold Share + PS until the light bar '
+            'flashes fast), or in a terminal:\nbluetoothctl scan bredr, then pair / trust / connect with its address.',
+    padWait='Connecting...', padOk='Gamepad connected: {0}', padAlready='The gamepad is already connected: {0}',
+    padFail='Could not connect {0}.\n\nThe light bar must flash fast (Share + PS) while connecting. Try again.',
     ok='OK', yes='Yes', no='No', cancel='Cancel'),
   'ru': dict(
     display='ЭКРАН', resolution='Разрешение', mode='Режим экрана', hdr='HDR',
@@ -112,6 +122,10 @@ T = {
     stableTip='Включай, если игра часто вылетает или зависает ("device lost", вылет на втором матче, на голах).\n'
               'Эмулятор тогда читает данные с видеокарты самым надёжным способом.\nСтоит немного FPS; если игра работает нормально - не включай.',
     stableHint='\n\nТакже включи «Стабильный режим» в лаунчере.',
+    padc='Совместимый режим DualShock 4 (для копий)',
+    padcTip='Геймпад открывается через системный драйвер джойстика, а не через собственный протокол PS4 в SDL.\n'
+            'Нужно для неоригинальных DualShock 4 (иначе в игре геймпад не реагирует или зависает).\n'
+            'С оригинальным геймпадом теряются только гироскоп и управление подсветкой.',
     diag='Диагностика (подробный лог)', diagTip='Только если что-то не так: пишет подробный лог для отчёта о вылете. Немного ест FPS.',
     play='ИГРАТЬ', install='Установить PKG', installing='Установка…', installTitle='Установка PKG NHL 24',
     installDone='PKG успешно установлен.', installFail='Ошибка установки PKG:\n{0}',
@@ -149,6 +163,12 @@ T = {
               'или нажми в лаунчере «Слабый ПК».',
     crashOther='Игра вылетела (игра {0}).\n\nЕсли вылеты повторяются, попробуй «Слабый ПК» в лаунчере.',
     readme='README_RUS.txt', noGuide='Гайд не найден: {0}',
+    pad='Геймпад',
+    padHow='Включи геймпад в режиме сопряжения: зажми Share + PS, пока панель не начнёт быстро мигать двойными вспышками, и нажми OK.',
+    padNone='Сопряжённый Bluetooth-геймпад не найден.\n\nСопряги его один раз в настройках Bluetooth системы (DualShock 4: зажми Share + PS, '
+            'пока панель не замигает быстро) или в терминале:\nbluetoothctl scan bredr, затем pair / trust / connect с его адресом.',
+    padWait='Подключаю...', padOk='Геймпад подключён: {0}', padAlready='Геймпад уже подключён: {0}',
+    padFail='Не удалось подключить {0}.\n\nВо время подключения панель должна быстро мигать (Share + PS). Попробуй ещё раз.',
     ok='OK', yes='Да', no='Нет', cancel='Отмена'),
 }
 
@@ -163,6 +183,13 @@ KBD_DEFAULTS = dict(cross='n', circle='b', square='v', triangle='c', l1='q', r1=
                     axis_left_y_minus='w', axis_left_y_plus='s', axis_left_x_minus='a', axis_left_x_plus='d',
                     axis_right_y_minus='i', axis_right_y_plus='k', axis_right_x_minus='j', axis_right_x_plus='l')
 KBD_INI = os.path.join(core.USER, 'input_config', 'default.ini')
+# gamepad section of the repack's default.ini: without it a connected gamepad is opened but does nothing
+CONTROLLER_DEFAULTS = ['triangle = triangle', 'cross = cross', 'square = square', 'circle = circle', 'l1 = l1', 'l2 = l2',
+                       'l3 = l3', 'r1 = r1', 'r2 = r2', 'r3 = r3', 'options = options', 'pad_up = pad_up',
+                       'pad_down = pad_down', 'pad_left = pad_left', 'pad_right = pad_right', 'axis_left_x = axis_left_x',
+                       'axis_left_y = axis_left_y', 'axis_right_x = axis_right_x', 'axis_right_y = axis_right_y',
+                       'touchpad_center = back', '', '# Range of deadzones: 1 (almost none) to 127 (max)',
+                       'analog_deadzone = leftjoystick, 5, 127', 'analog_deadzone = rightjoystick, 5, 127']
 
 # Tk keysym -> shadPS4 key name (input_handler.h). Cyrillic keysyms map to the same physical key (ЙЦУКЕН).
 _KEYSYMS = {'space': 'space', 'return': 'enter', 'backspace': 'backspace', 'tab': 'tab', 'up': 'up', 'down': 'down',
@@ -213,7 +240,7 @@ def save_kbd(b):
     try:
         lines = open(KBD_INI, encoding='utf-8-sig').read().splitlines()
     except OSError:
-        lines = ['# Keyboard bindings', '', '# Controller bindings']
+        lines = ['# Keyboard bindings', '', '# Controller bindings', ''] + CONTROLLER_DEFAULTS
     done, in_kbd, kbd_end = set(), False, -1
     for i, line in enumerate(lines):
         if re.match(r'^\s*#.*Keyboard', line):
@@ -807,7 +834,8 @@ class App:
 
         # DISPLAY
         c = card(cA, y0, cW, 300)
-        self.h_screen = clab(c, 18, 14, 200, 22, F.head, ACCENT)
+        self.h_screen = clab(c, 18, 14, 160, 22, F.head, ACCENT)
+        self.btn_pad = cbtn(c, cW - 16 - 120, 10, 120, 28, self.on_gamepad)
         self.l_res = clab(c, 16, 46, iw, 18, F.label, MUTED)
         self.cb_res = combo(c, 16, 66, iw)
         self.l_mode = clab(c, 16, 112, iw, 18, F.label, MUTED)
@@ -831,8 +859,9 @@ class App:
         # STABILITY
         c = card(cB, y0 + 248, cW, 244)
         self.h_s = clab(c, 18, 14, 200, 22, F.head, ACCENT)
-        self.chk_stable = toggle(c, 16, 58, iw, 44)
-        self.chk_diag = toggle(c, 16, 122, iw, 30)
+        self.chk_stable = toggle(c, 16, 46, iw, 44)
+        self.chk_diag = toggle(c, 16, 98, iw, 30)
+        self.chk_padc = toggle(c, 16, 140, iw, 44)
 
         # footer
         yF = P(564)
@@ -860,6 +889,7 @@ class App:
         self.chk_fsr.checked = bool(s['fsr'])
         self.chk_diag.checked = bool(s['diag'])
         self.chk_stable.checked = bool(s['stable'])
+        self.chk_padc.checked = s.get('pad_compat', True) is not False
         self.apply_language()
 
         self.root.bind('<Return>', lambda e: self.on_play())
@@ -883,7 +913,7 @@ class App:
         sets = [(self.h_screen, 'display'), (self.l_res, 'resolution'), (self.l_mode, 'mode'), (self.l_hdr, 'hdr'),
                 (self.h_fps, 'frames'), (self.l_fps, 'fpscap'), (self.h_q, 'quality'),
                 (self.h_s, 'stability'), (self.chk_vsync, 'vsync'), (self.chk_pro, 'pro'),
-                (self.chk_fsr, 'fsr'), (self.chk_diag, 'diag'), (self.chk_stable, 'stable'),
+                (self.chk_fsr, 'fsr'), (self.chk_diag, 'diag'), (self.chk_stable, 'stable'), (self.chk_padc, 'padc'),
                 (self.btn_play, 'play'), (self.btn_install, 'install'), (self.btn_guide, 'guide'),
                 (self.btn_logs, 'logs'), (self.btn_weak, 'weak')]
         for w, k in sets:
@@ -894,9 +924,10 @@ class App:
         self.chk_ru.text = L('rutext') if self.has_update else L('rutextNeed')
         for w, k in ((self.chk_ru, 'rutextTip'), (self.chk_pro, 'proTip'),
                      (self.chk_fsr, 'fsrTip'), (self.chk_diag, 'diagTip'),
-                     (self.chk_stable, 'stableTip')):
+                     (self.chk_stable, 'stableTip'), (self.chk_padc, 'padcTip')):
             w.tip = L(k)
         self.btn_kbd.text = '\u2328  ' + L('kbd')
+        self.btn_pad.text = '\U0001F3AE  ' + L('pad')
         self.lbl_time.text = self.play_time()
         self.lbl_author.text = L('author').format(AUTHOR)
         self.lnk_video.text = '\u25b6  ' + L('video')
@@ -1067,6 +1098,41 @@ class App:
         d.wait_visibility()
         d.grab_set()
 
+    def on_gamepad(self):
+        L = self.L
+        if not self.btn_pad.enabled:
+            return
+        pads = core.bt_controllers()
+        if not pads:
+            self.msg(L('padNone'))
+            return
+        todo = [p for p in pads if not p[2]]
+        if not todo:
+            self.msg(L('padAlready').format(', '.join(p[1] for p in pads)))
+            return
+        if self.msg(L('padHow'), buttons=('ok', 'cancel')) != 'ok':
+            return
+        self.btn_pad.text, self.btn_pad.enabled = L('padWait'), False
+        self.btn_pad.redraw()
+        self.root.config(cursor='watch')
+        res = {}
+
+        def work():
+            for mac, name, _ in todo:          # every paired gamepad that is not connected yet
+                res[name + ' (' + mac[-5:] + ')'] = core.connect_bt_controller(mac)
+            self.root.after(0, done)
+
+        def done():
+            self.root.config(cursor='')
+            self.btn_pad.text, self.btn_pad.enabled = '\U0001F3AE  ' + L('pad'), True
+            self.btn_pad.redraw()
+            lines = [(L('padOk') if ok else L('padFail').split('\n')[0]).format(n) for n, ok in res.items()]
+            if not all(res.values()):
+                lines.append(L('padFail').split('\n\n', 1)[1])
+            self.msg('\n'.join(lines))
+
+        threading.Thread(target=work, daemon=True).start()
+
     def on_keyboard(self):
         P, F, L = self.P, self.F, self.L
         b = read_kbd()
@@ -1227,6 +1293,7 @@ class App:
         s['fsr'] = self.chk_fsr.checked
         s['diag'] = self.chk_diag.checked
         s['stable'] = self.chk_stable.checked
+        s['pad_compat'] = self.chk_padc.checked
         s['ru_text'] = self.chk_ru.checked
         core.save_settings(s)
 
